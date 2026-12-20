@@ -4,7 +4,7 @@
 
 A browser-based operating system built with React, TypeScript, and Vite using a **hybrid microkernel architecture**: an instant-booting native web desktop backed by a persistent IndexedDB virtual filesystem, paired with a real **Alpine Linux 3.25** (and fast **Buildroot 6.8**) VM powered by `v86` x86-to-WASM with **live two-way 9P sync** and VirtIO networking.
 
-> **Live Demo:** Deployed on Vercel — *(add your exact `https://*.vercel.app` URL here)*
+> **Live Demo:** [https://akos-linux.vercel.app/](https://akos-linux.vercel.app/)
 
 ## Screenshots
 

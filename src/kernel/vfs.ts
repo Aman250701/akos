@@ -542,7 +542,7 @@ console.log(greet());
 VERSION="0.1.0"
 ID=akos
 PRETTY_NAME="AKOS 0.1.0 (Browser Microkernel)"
-HOME_URL="https://localhost:5173"
+HOME_URL="https://akos-linux.vercel.app/"
 KERNEL_ARCH="web-x86_64"
 `,
       },
