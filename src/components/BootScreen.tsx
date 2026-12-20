@@ -7,7 +7,7 @@ interface BootScreenProps {
   onSkip: () => void;
 }
 
-const BOOT_HOLD_SEC = 18;
+const BOOT_HOLD_MS = 18000;
 
 export function BootScreen({ logs, onSkip }: BootScreenProps) {
   const vm = useSyncExternalStore(
@@ -15,18 +15,22 @@ export function BootScreen({ logs, onSkip }: BootScreenProps) {
     kernel.linux.getSnapshot,
     kernel.linux.getSnapshot,
   );
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const { bootTime, settings } = useSyncExternalStore(
+    kernel.subscribe,
+    kernel.getSnapshot,
+    kernel.getSnapshot,
+  );
+  const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - bootTime));
 
-  const vmActive = vm.status === 'booting' || vm.status === 'running';
-  const canEnter = vm.shellReady || !vmActive || elapsedSec >= BOOT_HOLD_SEC;
+  const usingWarmup = settings.autoBootLinux;
+  const canEnter = vm.shellReady || !usingWarmup || elapsedMs >= BOOT_HOLD_MS;
 
   useEffect(() => {
-    const start = Date.now();
     const id = window.setInterval(() => {
-      setElapsedSec(Math.min(BOOT_HOLD_SEC, Math.floor((Date.now() - start) / 1000)));
-    }, 250);
+      setElapsedMs(Math.min(BOOT_HOLD_MS, Math.max(0, Date.now() - bootTime)));
+    }, 100);
     return () => window.clearInterval(id);
-  }, []);
+  }, [bootTime]);
 
   useEffect(() => {
     if (!canEnter) return;
@@ -39,11 +43,13 @@ export function BootScreen({ logs, onSkip }: BootScreenProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [canEnter, onSkip]);
 
-  const progress = vmActive
-    ? Math.min(100, Math.round(Math.max((logs.length / 7) * 30, (elapsedSec / BOOT_HOLD_SEC) * 100)))
-    : Math.min(100, Math.round((logs.length / 7) * 100));
+  // Single monotonic progress bar driven by one clock so it never jumps backwards
+  const progress = vm.shellReady
+    ? 100
+    : usingWarmup
+      ? Math.min(99, Math.round((elapsedMs / BOOT_HOLD_MS) * 100))
+      : Math.min(100, Math.round((logs.length / 7) * 100));
 
-  const remaining = Math.max(0, BOOT_HOLD_SEC - elapsedSec);
   const distroLabel = vm.distro === 'alpine' ? 'Alpine Linux 3.25' : 'Buildroot Linux 6.8';
 
   return (
@@ -73,8 +79,8 @@ export function BootScreen({ logs, onSkip }: BootScreenProps) {
         <p className="boot-subtitle">
           {vm.shellReady
             ? `${distroLabel} ready — launching desktop`
-            : vmActive
-              ? `Booting ${distroLabel} subsystem… (${remaining}s)`
+            : usingWarmup
+              ? 'Starting desktop and Linux subsystem…'
               : 'Browser Microkernel · v0.1.0'}
         </p>
 
@@ -93,7 +99,7 @@ export function BootScreen({ logs, onSkip }: BootScreenProps) {
               <span className="boot-msg">{line.message}</span>
             </div>
           ))}
-          {vmActive && (
+          {usingWarmup && (vm.status === 'booting' || vm.status === 'running') && (
             <div className="boot-log-line">
               <span className="boot-ts">[ linux]</span>
               <span className="boot-badge boot-badge--info">VM</span>
@@ -101,7 +107,7 @@ export function BootScreen({ logs, onSkip }: BootScreenProps) {
               <span className="boot-msg">
                 {vm.shellReady
                   ? `${distroLabel} prompt ready`
-                  : vm.progressText || `Booting ${distroLabel} (continues in background)…`}
+                  : vm.progressText || `Warming up ${distroLabel}…`}
               </span>
             </div>
           )}
@@ -120,13 +126,11 @@ export function BootScreen({ logs, onSkip }: BootScreenProps) {
               Enter Desktop Now
             </button>
             <span className="boot-hint">
-              Linux continues booting silently in the background · Press Esc to enter
+              Linux continues starting in the background · Press Esc to enter
             </span>
           </>
         ) : (
-          <span className="boot-hint">
-            Initializing desktop and Linux subsystem — please wait ({remaining}s)…
-          </span>
+          <span className="boot-hint">Initializing AKOS environment…</span>
         )}
       </div>
     </div>

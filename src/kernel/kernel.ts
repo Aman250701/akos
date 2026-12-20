@@ -151,16 +151,14 @@ export class AkosKernel {
     this.pushBootLog('wm', 'Desktop compositor started — welcome to AKOS', 'ok');
 
     if (loadedSettings.bootAnimation) {
-      // Keep the boot screen up for ~12s (or less if Linux finishes early) so the VM gets a head start.
-      // Users can click or press Esc/Enter at any time to jump straight into the desktop.
-      const waitStart = Date.now();
+      // Single continuous boot clock anchored to bootTime so UI bar and hold match exactly.
       while (!this.state.booted) {
-        const elapsed = Date.now() - waitStart;
+        const elapsed = Date.now() - this.state.bootTime;
         const vmState = this.linux.getSnapshot();
         if (elapsed >= BOOT_HOLD_MS) break;
         if (loadedSettings.autoBootLinux && vmState.shellReady) break;
-        if (!loadedSettings.autoBootLinux && elapsed >= 450) break;
-        await this.delay(180);
+        if (!loadedSettings.autoBootLinux && elapsed >= 1100) break;
+        await this.delay(150);
       }
     }
     this.finishBoot();
