@@ -246,6 +246,7 @@ export class LinuxVmManager {
   private homeLinkSent = false;
   private serialTail = '';
   private reconciling = false;
+  private pendingCommands: string[] = [];
 
   private state: LinuxVmSnapshot = {
     status: 'idle',
@@ -355,6 +356,15 @@ export class LinuxVmManager {
 
         this.emulator.serial0_send(`${cmds.join('; ')}\n`);
         this.setState({ shellReady: true });
+        if (this.pendingCommands.length > 0) {
+          const queued = [...this.pendingCommands];
+          this.pendingCommands = [];
+          window.setTimeout(() => {
+            for (const c of queued) {
+              this.emulator?.serial0_send(`${c}\n`);
+            }
+          }, 500);
+        }
         this.onNotify(
           `${this.state.distro === 'alpine' ? 'Alpine Linux 3.25' : 'Buildroot Linux 6.8'} ready`,
           'Open Terminal → Linux VM (v86) to use your synced shell.',
@@ -680,6 +690,19 @@ export class LinuxVmManager {
   sendInput(data: string): void {
     if (!this.emulator || this.state.status !== 'running') return;
     this.emulator.serial0_send(data);
+  }
+
+  runCommand(command: string): void {
+    const clean = command.trim();
+    if (!clean) return;
+    if (this.state.shellReady && this.emulator) {
+      this.emulator.serial0_send(`${clean}\n`);
+      return;
+    }
+    this.pendingCommands.push(clean);
+    if (this.state.status === 'idle' || this.state.status === 'error') {
+      void this.start();
+    }
   }
 
   bringUpNetwork(): void {
