@@ -46,9 +46,14 @@ npm run typecheck
 npm run build
 ```
 
-Vite dev & preview servers are pre-configured with `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` so `SharedArrayBuffer` is ready when integrating the `v86` Alpine Linux subsystem.
+## Real Linux Subsystem (`v86` + Buildroot Linux 6.8)
 
-## Phase 3: Adding Real Linux (`v86`)
-1. Install `v86` and place an Alpine Linux kernel/initramfs (and optional boot snapshot) in `public/vm/` (ignored by git via `.gitignore`).
-2. Mount AKOS's VFS over `9p` at `/mnt/linux`.
-3. Connect the `v86` serial console stream into the `Linux VM (v86)` tab in `src/apps/Terminal.tsx`.
+AKOS boots a real x86 Linux 6.8 kernel inside the **Terminal → Linux VM (v86)** tab via `v86` (lazy-loaded x86-to-WASM JIT) and `@xterm/xterm`, with a `9p` host share auto-mounted at `/mnt` bridging `/home/user/Desktop` and `/home/user/Documents` (`/mnt/home/user/...` inside Linux).
+
+Fetch/copy the local runtime binaries (`public/vm/`, gitignored):
+
+```bash
+npm run vm:setup
+```
+
+Vite dev & preview servers send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` so `SharedArrayBuffer` is enabled automatically.

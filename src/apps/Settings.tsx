@@ -351,8 +351,8 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                 </span>
               </div>
               <div className="info-tile">
-                <span className="info-tile__label">Linux Guest Slot</span>
-                <span className="info-tile__val">/mnt/linux (9p-v86)</span>
+                <span className="info-tile__label">Linux Subsystem</span>
+                <span className="info-tile__val">v86 · Linux 6.8 (/mnt)</span>
               </div>
             </div>
 

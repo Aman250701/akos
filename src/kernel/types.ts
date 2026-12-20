@@ -58,7 +58,7 @@ export type ProcessStatus = 'running' | 'sleeping' | 'terminated';
 export interface ProcessInfo {
   pid: number;
   ppid: number;
-  appId: AppId | 'kernel';
+  appId: AppId | 'kernel' | 'linux';
   name: string;
   command: string;
   user: string;

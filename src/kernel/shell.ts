@@ -638,12 +638,12 @@ async function executeSingleCommand(
 
       case 'linux':
         return [
-          { kind: 'accent', text: 'AKOS Linux Subsystem (Phase 3 Adapter)' },
-          { kind: 'text', text: 'Status:       Ready to mount (no guest image bundled yet)' },
-          { kind: 'text', text: 'Runtime:      v86 (x86-to-WASM) + 9P filesystem bridge' },
+          { kind: 'accent', text: 'AKOS Linux Subsystem (v86 / WASM)' },
+          { kind: 'text', text: 'Kernel:       Buildroot Linux 6.8 (buildroot-bzimage68.bin)' },
+          { kind: 'text', text: 'Runtime:      v86 x86-to-WASM JIT + 128 MB RAM + 9P host share' },
           { kind: 'text', text: `SharedArray:  ${typeof SharedArrayBuffer !== 'undefined' ? 'Available (COOP/COEP active)' : 'Unavailable (check headers)'}` },
-          { kind: 'text', text: 'Mount Point:  /mnt/linux (9p-v86)' },
-          { kind: 'muted', text: 'Tip: Switch to the "Linux VM" tab in Terminal to view integration instructions.' },
+          { kind: 'text', text: 'Mount Point:  /mnt/linux <-> /mnt/home/user (9p-v86)' },
+          { kind: 'muted', text: 'Tip: Switch to the "Linux VM" tab in Terminal and click "Boot Linux 6.8".' },
         ];
 
       case 'sysinfo':

@@ -1,5 +1,6 @@
 import { APP_MANIFESTS, getAppManifest, resolveAppForFile } from './appRegistry';
 import { TypedEventBus } from './eventBus';
+import { LinuxVmManager } from './linuxVm';
 import { ProcessManager } from './processManager';
 import { applyThemeToDocument, DEFAULT_SETTINGS } from './theme';
 import type {
@@ -38,6 +39,7 @@ export class AkosKernel {
   readonly bus = new TypedEventBus<KernelEventMap>();
   readonly vfs = new VirtualFileSystem(this.bus);
   readonly procs = new ProcessManager(this.bus);
+  readonly linux: LinuxVmManager;
 
   private subscribers = new Set<Subscriber>();
   private zCounter = 10;
@@ -58,6 +60,9 @@ export class AkosKernel {
   };
 
   constructor() {
+    this.linux = new LinuxVmManager(this.vfs, this.procs, (title, body, level) => {
+      this.notify(title, body, level, 'terminal');
+    });
     this.bus.on('vfs:change', () => {
       this.setState({ vfsVersion: this.state.vfsVersion + 1 });
     });
@@ -127,8 +132,8 @@ export class AkosKernel {
     this.pushBootLog(
       'linux',
       coi
-        ? 'SharedArrayBuffer active — /mnt/linux ready for v86 Phase 3'
-        : 'COOP/COEP inactive — /mnt/linux adapter running in stub mode',
+        ? 'SharedArrayBuffer active — v86 Linux 6.8 subsystem ready'
+        : 'COOP/COEP inactive — v86 Linux 6.8 running single-threaded',
       'info',
     );
     await this.delay(loadedSettings.bootAnimation ? 280 : 60);
@@ -300,6 +305,11 @@ export class AkosKernel {
   };
 
   killPid = (pid: number): boolean => {
+    if (this.linux.getSnapshot().pid === pid) {
+      void this.linux.stop();
+      this.notify('Linux VM stopped', `Terminated v86-linux (PID ${pid}).`, 'info', 'terminal');
+      return true;
+    }
     const win = this.state.windows.find((w) => w.pid === pid);
     if (win) {
       this.closeWindow(win.id);

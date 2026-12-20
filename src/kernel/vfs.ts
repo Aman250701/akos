@@ -130,9 +130,9 @@ const DEFAULT_MOUNTS: MountEntry[] = [
   {
     mountPoint: '/mnt/linux',
     fsType: '9p-v86',
-    source: 'alpine-linux-wasm (Phase 3)',
-    status: 'planned',
-    description: 'Reserved 9P shared filesystem mount point for an optional v86 Alpine Linux guest.',
+    source: 'v86://buildroot-bzimage68.bin',
+    status: 'mounted',
+    description: '9P host share auto-mounted at /mnt inside the built-in v86 Linux 6.8 VM.',
   },
 ];
 
@@ -416,11 +416,13 @@ Type 'help' inside Terminal for the complete command reference.
       },
       {
         path: '/mnt/linux/README.txt',
-        content: `Mount Point: /mnt/linux (planned: 9p-v86)
+        content: `Mount Point: /mnt/linux (9p-v86)
 
-This directory is reserved for the Phase 3 Alpine Linux WASM subsystem.
-Vite dev & preview servers already send COOP/COEP headers so SharedArrayBuffer
-is available when you attach a v86 image and 9P bridge.
+AKOS includes a real x86-to-WASM Linux 6.8 VM powered by v86 + Buildroot.
+Open Terminal -> "Linux VM (v86)" and click "Boot Linux 6.8" to start it.
+
+Use "Sync VFS" to push /home/user/Desktop and /home/user/Documents into the
+9P share, then click "Open /mnt" inside Linux (host9p auto-mounts at /mnt).
 `,
       },
     ];

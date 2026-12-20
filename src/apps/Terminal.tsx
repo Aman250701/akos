@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
-import { Cpu, FileText, HardDrive, Terminal as TerminalIcon } from 'lucide-react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Cpu, Terminal as TerminalIcon } from 'lucide-react';
+import { LinuxConsole } from '../components/LinuxConsole';
 import { kernel } from '../kernel/kernel';
 import { runShellCommand, tabComplete, type ShellOutputLine } from '../kernel/shell';
 import type { WindowState } from '../kernel/types';
@@ -17,6 +18,11 @@ interface Entry {
 
 export function Terminal({ win }: TerminalProps) {
   const settings = kernel.getSnapshot().settings;
+  const vm = useSyncExternalStore(
+    kernel.linux.subscribe,
+    kernel.linux.getSnapshot,
+    kernel.linux.getSnapshot,
+  );
   const home = '/home/user';
   const [tab, setTab] = useState<'shell' | 'linux'>('shell');
   const [cwd, setCwd] = useState(win.launchArgs?.cwd ?? home);
@@ -37,7 +43,7 @@ export function Terminal({ win }: TerminalProps) {
         { kind: 'accent', text: 'AKOS Shell v0.1.0 — Hybrid Browser Microkernel' },
         {
           kind: 'muted',
-          text: "Type 'help' for commands, 'neofetch' for system info, or 'linux' for VM subsystem status.",
+          text: "Type 'help' for commands, 'neofetch' for system info, or open 'Linux VM (v86)' to boot real Linux 6.8.",
         },
         { kind: 'text', text: '' },
       ],
@@ -47,13 +53,6 @@ export function Terminal({ win }: TerminalProps) {
   const entryIdRef = useRef(1);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const linuxPaneRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (tab === 'linux' && linuxPaneRef.current) {
-      linuxPaneRef.current.scrollTop = 0;
-    }
-  }, [tab]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
@@ -161,9 +160,6 @@ export function Terminal({ win }: TerminalProps) {
     }
   };
 
-  const sabOk = typeof SharedArrayBuffer !== 'undefined';
-  const coiOk = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
-
   return (
     <div className="term">
       <div className="term__tabs">
@@ -182,7 +178,17 @@ export function Terminal({ win }: TerminalProps) {
         >
           <Cpu size={13} />
           <span>Linux VM (v86)</span>
-          <span className="pill pill--muted">Phase 3</span>
+          <span
+            className={`pill ${
+              vm.status === 'running'
+                ? 'pill--ok'
+                : vm.status === 'booting'
+                  ? 'pill--amber'
+                  : 'pill--muted'
+            }`}
+          >
+            {vm.status === 'running' ? 'live' : vm.status === 'booting' ? 'booting' : 'Linux 6.8'}
+          </span>
         </button>
       </div>
 
@@ -226,68 +232,7 @@ export function Terminal({ win }: TerminalProps) {
           <div ref={endRef} />
         </div>
       ) : (
-        <div ref={linuxPaneRef} className="term__linux-pane">
-          <div className="linux-card">
-            <div className="linux-card__head">
-              <div>
-                <h3>Alpine Linux Subsystem (v86 / WASM)</h3>
-                <p>Reserved runtime slot designed to boot real Linux on demand without slowing down AKOS.</p>
-              </div>
-              <span className="pill pill--amber">Adapter Ready</span>
-            </div>
-
-            <div className="linux-grid">
-              <div className="linux-stat">
-                <span className="linux-stat__label">SharedArrayBuffer</span>
-                <span className={`linux-stat__val ${sabOk ? 'text-ok' : 'text-warn'}`}>
-                  {sabOk ? 'Available' : 'Unavailable'}
-                </span>
-              </div>
-              <div className="linux-stat">
-                <span className="linux-stat__label">Cross-Origin Isolated</span>
-                <span className={`linux-stat__val ${coiOk ? 'text-ok' : 'text-warn'}`}>
-                  {coiOk ? 'Enabled (COOP/COEP)' : 'Disabled'}
-                </span>
-              </div>
-              <div className="linux-stat">
-                <span className="linux-stat__label">Mount Point</span>
-                <span className="linux-stat__val mono">/mnt/linux (9p-v86)</span>
-              </div>
-              <div className="linux-stat">
-                <span className="linux-stat__label">Guest Image</span>
-                <span className="linux-stat__val muted">Not bundled yet</span>
-              </div>
-            </div>
-
-            <div className="linux-steps">
-              <h4>How Phase 3 plugs in</h4>
-              <ol>
-                <li>Install <code>v86</code> and place an Alpine Linux kernel/initramfs + optional snapshot in <code>public/vm/</code>.</li>
-                <li>Mount the AKOS IndexedDB VFS as a <code>9p</code> host share mapped to <code>/mnt/linux</code> inside Linux.</li>
-                <li>Pipe <code>v86</code> serial console I/O into this Terminal tab using the existing process &amp; event bus hooks.</li>
-              </ol>
-            </div>
-
-            <div className="linux-actions">
-              <button
-                type="button"
-                className="btn btn--primary"
-                onClick={() => kernel.openPath('/mnt/linux/README.txt')}
-              >
-                <FileText size={14} />
-                <span>Open /mnt/linux/README.txt</span>
-              </button>
-              <button
-                type="button"
-                className="btn btn--ghost"
-                onClick={() => kernel.openApp('explorer', { cwd: '/mnt/linux' })}
-              >
-                <HardDrive size={14} />
-                <span>Browse /mnt/linux</span>
-              </button>
-            </div>
-          </div>
-        </div>
+        <LinuxConsole />
       )}
     </div>
   );

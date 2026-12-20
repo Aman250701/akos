@@ -99,9 +99,35 @@ export class ProcessManager {
     return { ...proc };
   }
 
-  terminate(pid: number): boolean {
+  spawnDaemon(params: {
+    appId: 'kernel' | 'linux';
+    name: string;
+    command: string;
+    user: string;
+    memoryMb: number;
+  }): ProcessInfo {
+    const pid = this.nextPid++;
+    const proc: ProcessInfo = {
+      pid,
+      ppid: 1,
+      appId: params.appId,
+      name: params.name,
+      command: params.command,
+      user: params.user,
+      status: 'running',
+      startedAt: Date.now(),
+      cpuPct: 1.4,
+      memoryMb: params.memoryMb,
+      system: false,
+    };
+    this.processes.set(pid, proc);
+    this.emit();
+    return { ...proc };
+  }
+
+  terminate(pid: number, force = false): boolean {
     const proc = this.processes.get(pid);
-    if (!proc || proc.system) return false;
+    if (!proc || (proc.system && !force)) return false;
     this.processes.delete(pid);
     this.emit();
     return true;

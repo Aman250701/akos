@@ -22,3 +22,4 @@ pnpm-debug.log*
 public/vm/*.img
 public/vm/*.iso
 public/vm/*.bin
+public/vm/*.wasm
