@@ -121,6 +121,8 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
   const [autoRun, setAutoRun] = useState(true);
   const [mobile, setMobile] = useState(false);
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
+  const [runId, setRunId] = useState(0);
+  const firstAutoRef = useRef(true);
   const theme = kernel.getSnapshot().settings.theme;
 
   const projects = useMemo(() => {
@@ -187,9 +189,14 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
 
   useEffect(() => {
     if (!autoRun) return;
+    if (firstAutoRef.current) {
+      firstAutoRef.current = false;
+      return;
+    }
     const id = window.setTimeout(() => {
       setLogs([]);
       setSrcDoc(buildSrcDoc(html, css, js, nonceRef.current));
+      setRunId((n) => n + 1);
     }, 450);
     return () => window.clearTimeout(id);
   }, [html, css, js, autoRun]);
@@ -197,6 +204,7 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
   const runNow = () => {
     setLogs([]);
     setSrcDoc(buildSrcDoc(html, css, js, nonceRef.current));
+    setRunId((n) => n + 1);
   };
 
   const saveProject = async () => {
@@ -312,6 +320,7 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
         <div className="pg-preview-pane">
           <div className="pg-frame-wrap">
             <iframe
+              key={runId}
               title="AKOS Web Playground Preview"
               sandbox="allow-scripts"
               srcDoc={srcDoc}
