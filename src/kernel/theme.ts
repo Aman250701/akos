@@ -150,6 +150,7 @@ export const DEFAULT_SETTINGS: OsSettings = {
   hostname: 'akos-web',
   bootAnimation: true,
   autoBootLinux: true,
+  restoreSession: true,
 };
 
 export function applyThemeToDocument(settings: OsSettings): void {

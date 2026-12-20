@@ -252,6 +252,25 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
               </button>
             </div>
 
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Restore Window Session</div>
+                <div className="setting-row__desc">
+                  Reopen previously open apps, bounds, and maximized states after refreshing.
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${settings.restoreSession ? 'on' : ''}`}
+                onClick={() =>
+                  void kernel.updateSettings({ restoreSession: !settings.restoreSession })
+                }
+                aria-pressed={settings.restoreSession}
+              >
+                <span />
+              </button>
+            </div>
+
             <form
               className="identity-form"
               onSubmit={(e) => {

@@ -1,4 +1,4 @@
-import { APP_MANIFESTS, getAppManifest, resolveAppForFile } from './appRegistry';
+import { APP_MANIFESTS, APP_MAP, getAppManifest, resolveAppForFile } from './appRegistry';
 import { TypedEventBus } from './eventBus';
 import { LinuxVmManager } from './linuxVm';
 import { ProcessManager } from './processManager';
@@ -18,9 +18,28 @@ import type {
 import { VirtualFileSystem, basename } from './vfs';
 
 const SETTINGS_PATH = '/etc/akos/settings.json';
+const SESSION_PATH = '/etc/akos/session.json';
 const TOP_BAR_HEIGHT = 34;
 const DOCK_SAFE_HEIGHT = 78;
 const BOOT_HOLD_MS = 18000;
+
+interface SavedWindowRecord {
+  appId: AppId;
+  title: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  state: WindowState['state'];
+  snapZone: SnapZone;
+  prevBounds: WindowBounds | null;
+  launchArgs?: AppLaunchArgs;
+  active?: boolean;
+}
+
+interface SavedSession {
+  windows: SavedWindowRecord[];
+}
 
 export interface KernelState {
   booted: boolean;
@@ -46,6 +65,7 @@ export class AkosKernel {
   private zCounter = 10;
   private winCounter = 1;
   private telemetryTimer: number | null = null;
+  private sessionSaveTimer: number | null = null;
   private bootStarted = false;
 
   private state: KernelState = {
@@ -84,6 +104,108 @@ export class AkosKernel {
   private setState(partial: Partial<KernelState>): void {
     this.state = { ...this.state, ...partial };
     for (const cb of this.subscribers) cb();
+    if (
+      this.state.booted &&
+      this.state.settings.restoreSession &&
+      ('windows' in partial || 'activeWindowId' in partial)
+    ) {
+      this.scheduleSessionSave();
+    }
+  }
+
+  private scheduleSessionSave(): void {
+    if (this.sessionSaveTimer !== null) window.clearTimeout(this.sessionSaveTimer);
+    this.sessionSaveTimer = window.setTimeout(() => {
+      this.sessionSaveTimer = null;
+      const session: SavedSession = {
+        windows: [...this.state.windows]
+          .sort((a, b) => a.zIndex - b.zIndex)
+          .map((w) => ({
+            appId: w.appId,
+            title: w.title,
+            x: w.x,
+            y: w.y,
+            width: w.width,
+            height: w.height,
+            state: w.state,
+            snapZone: w.snapZone,
+            prevBounds: w.prevBounds,
+            launchArgs: w.launchArgs,
+            active: w.id === this.state.activeWindowId,
+          })),
+      };
+      void this.vfs.writeFile(SESSION_PATH, JSON.stringify(session, null, 2) + '\n', {
+        silent: true,
+      });
+    }, 260);
+  }
+
+  private restoreSessionWindows(): boolean {
+    if (!this.state.settings.restoreSession || !this.vfs.exists(SESSION_PATH)) {
+      return false;
+    }
+    try {
+      const parsed = JSON.parse(this.vfs.readFile(SESSION_PATH)) as SavedSession;
+      if (!parsed || !Array.isArray(parsed.windows)) return false;
+
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const restored: WindowState[] = [];
+      let nextActive: string | null = null;
+
+      for (const rec of parsed.windows) {
+        const manifest = APP_MAP[rec.appId];
+        if (!manifest) continue;
+        const width = Math.max(manifest.minSize.width, Math.min(vw, rec.width || manifest.defaultSize.width));
+        const height = Math.max(
+          manifest.minSize.height,
+          Math.min(vh - TOP_BAR_HEIGHT - DOCK_SAFE_HEIGHT, rec.height || manifest.defaultSize.height),
+        );
+        const x = Math.max(-width + 120, Math.min(vw - 120, rec.x));
+        const y = Math.max(TOP_BAR_HEIGHT, Math.min(vh - DOCK_SAFE_HEIGHT - 40, rec.y));
+        const windowId = `win-${this.winCounter++}`;
+        const proc = this.procs.spawn({
+          appId: rec.appId,
+          name: manifest.shortName.toLowerCase(),
+          command: `/apps/${rec.appId}${rec.launchArgs?.filePath ? ` "${rec.launchArgs.filePath}"` : ''}`,
+          user: this.state.settings.username,
+          windowId,
+        });
+        if (rec.state === 'minimized') {
+          this.procs.setStatus(proc.pid, 'sleeping');
+        }
+        restored.push({
+          id: windowId,
+          appId: rec.appId,
+          pid: proc.pid,
+          title: rec.title || manifest.name,
+          x,
+          y,
+          width,
+          height,
+          minWidth: manifest.minSize.width,
+          minHeight: manifest.minSize.height,
+          zIndex: ++this.zCounter,
+          state: rec.state ?? 'normal',
+          snapZone: rec.snapZone ?? null,
+          prevBounds: rec.prevBounds ?? null,
+          launchArgs: rec.launchArgs,
+        });
+        if (rec.active && rec.state !== 'minimized') nextActive = windowId;
+      }
+
+      if (!nextActive) {
+        nextActive =
+          [...restored]
+            .filter((w) => w.state !== 'minimized')
+            .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? null;
+      }
+
+      this.setState({ windows: restored, activeWindowId: nextActive });
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private pushBootLog(tag: string, message: string, status: 'ok' | 'info' = 'ok'): void {
@@ -168,8 +290,11 @@ export class AkosKernel {
     if (this.state.booted) return;
     this.setState({ booted: true });
     if (this.state.windows.length === 0) {
-      // Launch Welcome in Editor on first view for immediate discovery
-      this.openApp('editor', { filePath: '/home/user/Desktop/Welcome.md' });
+      const restored = this.restoreSessionWindows();
+      if (!restored) {
+        // Launch Welcome in Editor on fresh first boot for immediate discovery
+        this.openApp('editor', { filePath: '/home/user/Desktop/Welcome.md' });
+      }
     }
   };
 
@@ -509,6 +634,10 @@ export class AkosKernel {
     if (this.telemetryTimer !== null) {
       window.clearInterval(this.telemetryTimer);
       this.telemetryTimer = null;
+    }
+    if (this.sessionSaveTimer !== null) {
+      window.clearTimeout(this.sessionSaveTimer);
+      this.sessionSaveTimer = null;
     }
   }
 }
