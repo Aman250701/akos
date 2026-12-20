@@ -35,6 +35,7 @@ interface IconPos {
 }
 
 const LAYOUT_PATH = '/etc/akos/desktop-layout.json';
+const AKOS_DRAG_MIME = 'application/x-akos-paths';
 const ICON_W = 88;
 const ICON_H = 88;
 const START_X = 18;
@@ -167,6 +168,17 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
           void kernel.vfs.mkdir(joinPath('/home/user/Desktop', name), true);
         },
       },
+      ...(kernel.getSnapshot().clipboard?.paths.length
+        ? [
+            {
+              id: 'paste-desktop',
+              label: `Paste (${kernel.getSnapshot().clipboard!.paths.length})`,
+              shortcut: 'Ctrl+V',
+              dividerBefore: true,
+              onSelect: () => void kernel.pasteClipboard('/home/user/Desktop'),
+            },
+          ]
+        : []),
       {
         id: 'auto-arrange',
         label: 'Auto-Arrange Icons',
@@ -256,6 +268,19 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         });
       }
       entries.push({
+        id: 'copy',
+        label: 'Copy',
+        shortcut: 'Ctrl+C',
+        dividerBefore: true,
+        onSelect: () => kernel.setClipboard('copy', [target.path]),
+      });
+      entries.push({
+        id: 'cut',
+        label: 'Cut',
+        shortcut: 'Ctrl+X',
+        onSelect: () => kernel.setClipboard('cut', [target.path]),
+      });
+      entries.push({
         id: 'reveal',
         label: 'Show in File Explorer',
         onSelect: () => kernel.openApp('explorer', { cwd: '/home/user/Desktop' }),
@@ -282,7 +307,13 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   ) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    setSelectedIds([item.id]);
+    if (e.ctrlKey || e.metaKey) {
+      setSelectedIds((prev) =>
+        prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id],
+      );
+    } else if (!selectedIds.includes(item.id)) {
+      setSelectedIds([item.id]);
+    }
 
     const origin = positions[item.id] ?? defaultPosition(index);
     const startX = e.clientX;
@@ -305,7 +336,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       setPositions((prev) => ({ ...prev, [item.id]: latestPos }));
     };
 
-    const onUp = () => {
+    const onUp = (ev: PointerEvent) => {
       el.releasePointerCapture(e.pointerId);
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
@@ -313,6 +344,30 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       if (moved) {
         suppressClickRef.current = item.id;
         setDraggingId(null);
+
+        // Allow dragging Desktop VFS files directly onto an open File Explorer window/folder
+        if (item.kind === 'file' && item.node) {
+          const hit = document
+            .elementsFromPoint(ev.clientX, ev.clientY)
+            .find((node) => node instanceof HTMLElement && node.dataset.akosDropDir) as
+            | HTMLElement
+            | undefined;
+          const dropDir = hit?.dataset.akosDropDir;
+          if (dropDir) {
+            const draggedPaths = selectedIds.includes(item.id)
+              ? items
+                  .filter((it) => selectedIds.includes(it.id) && it.kind === 'file' && it.node)
+                  .map((it) => it.node!.path)
+              : [item.node.path];
+            void kernel.movePathsToDir(draggedPaths, dropDir);
+            setPositions((prev) => ({ ...prev, [item.id]: origin }));
+            window.setTimeout(() => {
+              if (suppressClickRef.current === item.id) suppressClickRef.current = null;
+            }, 80);
+            return;
+          }
+        }
+
         // Subtle 8px alignment snap on release for crisp spacing
         const snapped = clampPos(
           Math.round(latestPos.x / 8) * 8,
@@ -336,10 +391,37 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     el.addEventListener('pointercancel', onUp);
   };
 
+  const handleDesktopKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).tagName === 'INPUT' || (e.target as HTMLElement).tagName === 'TEXTAREA') {
+      return;
+    }
+    const selPaths = items
+      .filter((it) => selectedIds.includes(it.id) && it.kind === 'file' && it.node)
+      .map((it) => it.node!.path);
+
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selPaths.length > 0) {
+      e.preventDefault();
+      kernel.setClipboard('copy', selPaths);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selPaths.length > 0) {
+      e.preventDefault();
+      kernel.setClipboard('cut', selPaths);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+      e.preventDefault();
+      void kernel.pasteClipboard('/home/user/Desktop');
+    } else if (e.key === 'Delete' && selPaths.length > 0) {
+      e.preventDefault();
+      void (async () => {
+        for (const p of selPaths) await kernel.vfs.moveToTrash(p);
+        setSelectedIds([]);
+        kernel.notify('Moved to Recycle Bin', `Moved ${selPaths.length} item${selPaths.length === 1 ? '' : 's'}.`, 'info');
+      })();
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
     if (e.button !== 0) return;
     if ((e.target as HTMLElement).closest('.desktop-icon')) return;
-    setSelectedIds([]);
+    if (!e.ctrlKey && !e.metaKey) setSelectedIds([]);
     const startX = e.clientX;
     const startY = e.clientY;
 
@@ -350,6 +432,16 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       const height = Math.abs(ev.clientY - startY);
       if (width > 6 || height > 6) {
         setMarquee({ x: left, y: top, width, height });
+        const right = left + width;
+        const bottom = top + height;
+        const hits = items
+          .filter((it, idx) => {
+            const p = positions[it.id] ?? defaultPosition(idx);
+            const c = clampPos(p.x, p.y);
+            return c.x < right && c.x + ICON_W > left && c.y < bottom && c.y + ICON_H > top;
+          })
+          .map((it) => it.id);
+        setSelectedIds(hits);
       }
     };
     const onUp = () => {
@@ -362,6 +454,18 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   };
 
   const handleDrop = async (e: React.DragEvent) => {
+    const internal = e.dataTransfer.getData(AKOS_DRAG_MIME);
+    if (internal) {
+      e.preventDefault();
+      setDragOver(false);
+      try {
+        const paths = JSON.parse(internal) as string[];
+        await kernel.movePathsToDir(paths, '/home/user/Desktop');
+      } catch {
+        // Ignore malformed payload
+      }
+      return;
+    }
     if (!e.dataTransfer.files?.length) return;
     e.preventDefault();
     setDragOver(false);
@@ -377,14 +481,21 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   return (
     <div
       ref={surfaceRef}
+      tabIndex={0}
       className={`desktop ${dragOver ? 'desktop--drop' : ''}`}
       style={{ background: wallpaper.background }}
+      onKeyDown={handleDesktopKeyDown}
       onContextMenu={openDesktopMenu}
       onPointerDown={handlePointerDown}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
+        if (
+          !e.dataTransfer.types.includes('Files') &&
+          !e.dataTransfer.types.includes(AKOS_DRAG_MIME)
+        ) {
+          return;
+        }
         e.preventDefault();
-        if (!dragOver) setDragOver(true);
+        if (e.dataTransfer.types.includes('Files') && !dragOver) setDragOver(true);
       }}
       onDragLeave={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {

@@ -15,7 +15,7 @@ import type {
   WindowBounds,
   WindowState,
 } from './types';
-import { VirtualFileSystem, basename } from './vfs';
+import { TRASH_DIR, VirtualFileSystem, basename, dirname, joinPath } from './vfs';
 
 const SETTINGS_PATH = '/etc/akos/settings.json';
 const SESSION_PATH = '/etc/akos/session.json';
@@ -41,6 +41,11 @@ interface SavedSession {
   windows: SavedWindowRecord[];
 }
 
+export interface VfsClipboard {
+  mode: 'copy' | 'cut';
+  paths: string[];
+}
+
 export interface KernelState {
   booted: boolean;
   bootLogs: BootLogLine[];
@@ -49,6 +54,7 @@ export interface KernelState {
   activeWindowId: string | null;
   notifications: NotificationItem[];
   notificationHistory: NotificationItem[];
+  clipboard: VfsClipboard | null;
   vfsVersion: number;
   procVersion: number;
   bootTime: number;
@@ -77,6 +83,7 @@ export class AkosKernel {
     activeWindowId: null,
     notifications: [],
     notificationHistory: [],
+    clipboard: null,
     vfsVersion: 0,
     procVersion: 0,
     bootTime: Date.now(),
@@ -623,6 +630,95 @@ export class AkosKernel {
 
   clearNotificationHistory = (): void => {
     this.setState({ notificationHistory: [] });
+  };
+
+  setClipboard = (mode: 'copy' | 'cut', paths: string[]): void => {
+    const clean = [...new Set(paths.filter(Boolean))];
+    if (clean.length === 0) return;
+    this.setState({ clipboard: { mode, paths: clean } });
+    this.notify(
+      mode === 'copy' ? 'Copied' : 'Cut',
+      `${clean.length} item${clean.length === 1 ? '' : 's'} ready to paste.`,
+      'info',
+      'explorer',
+    );
+  };
+
+  clearClipboard = (): void => {
+    this.setState({ clipboard: null });
+  };
+
+  pasteClipboard = async (targetDir: string): Promise<number> => {
+    const clip = this.state.clipboard;
+    if (!clip || clip.paths.length === 0) return 0;
+    let count = 0;
+
+    for (const src of clip.paths) {
+      if (!this.vfs.exists(src)) continue;
+      const name = basename(src);
+      let dest = joinPath(targetDir, name);
+
+      if (clip.mode === 'copy') {
+        if (this.vfs.exists(dest) || src === dest) {
+          let i = 1;
+          do {
+            dest = joinPath(targetDir, i === 1 ? `copy-${name}` : `copy-${i}-${name}`);
+            i += 1;
+          } while (this.vfs.exists(dest));
+        }
+        await this.vfs.copy(src, dest);
+        count += 1;
+      } else {
+        if (dirname(src) === targetDir || dest.startsWith(`${src}/`)) continue;
+        if (this.vfs.exists(dest)) {
+          dest = joinPath(targetDir, `moved-${Date.now().toString().slice(-4)}-${name}`);
+        }
+        await this.vfs.rename(src, dest);
+        count += 1;
+      }
+    }
+
+    if (clip.mode === 'cut') {
+      this.setState({ clipboard: null });
+    }
+    if (count > 0) {
+      this.notify(
+        'Pasted',
+        `${clip.mode === 'copy' ? 'Copied' : 'Moved'} ${count} item${count === 1 ? '' : 's'} into ${targetDir}.`,
+        'success',
+        'explorer',
+      );
+    }
+    return count;
+  };
+
+  movePathsToDir = async (paths: string[], targetDir: string): Promise<number> => {
+    if (paths.length === 0 || targetDir === TRASH_DIR) {
+      if (targetDir === TRASH_DIR) {
+        for (const p of paths) {
+          if (p.startsWith('/home/user/') && p !== TRASH_DIR) await this.vfs.moveToTrash(p);
+        }
+        this.notify('Moved to Recycle Bin', `Moved ${paths.length} item${paths.length === 1 ? '' : 's'}.`, 'info', 'explorer');
+        return paths.length;
+      }
+      return 0;
+    }
+    let moved = 0;
+    for (const src of paths) {
+      if (!this.vfs.exists(src)) continue;
+      if (dirname(src) === targetDir || src === targetDir || targetDir.startsWith(`${src}/`)) continue;
+      const dest = joinPath(targetDir, basename(src));
+      try {
+        await this.vfs.rename(src, dest);
+        moved += 1;
+      } catch {
+        // Skip invalid moves
+      }
+    }
+    if (moved > 0) {
+      this.notify('Moved', `Moved ${moved} item${moved === 1 ? '' : 's'} to ${targetDir}.`, 'success', 'explorer');
+    }
+    return moved;
   };
 
   exportVfsBackup = (): void => {

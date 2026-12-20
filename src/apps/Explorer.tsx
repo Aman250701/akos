@@ -4,6 +4,7 @@ import {
   ArrowRight,
   ArrowUp,
   ChevronRight,
+  ClipboardPaste,
   Download,
   FilePlus2,
   FolderPlus,
@@ -40,6 +41,8 @@ interface ExplorerProps {
   vfsVersion: number;
 }
 
+const AKOS_DRAG_MIME = 'application/x-akos-paths';
+
 const SIDEBAR_ITEMS = [
   { label: 'Desktop', path: '/home/user/Desktop', icon: Monitor },
   { label: 'Documents', path: '/home/user/Documents', icon: Home },
@@ -57,10 +60,12 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [histIdx, setHistIdx] = useState(0);
   const [view, setView] = useState<'grid' | 'list'>('grid');
   const [filter, setFilter] = useState('');
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
+  const [lastSelectedPath, setLastSelectedPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState('');
   const [dragOver, setDragOver] = useState(false);
+  const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
     null,
   );
@@ -68,6 +73,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const cwd = history[histIdx] ?? '/home/user';
   const inTrash = cwd === TRASH_DIR || cwd.startsWith(`${TRASH_DIR}/`);
+  const clipboard = kernel.getSnapshot().clipboard;
 
   const entries = useMemo<VfsNode[]>(() => {
     try {
@@ -89,7 +95,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     nextHist.push(nextPath);
     setHistory(nextHist);
     setHistIdx(nextHist.length - 1);
-    setSelectedPath(null);
+    setSelectedPaths([]);
+    setLastSelectedPath(null);
     setRenamingPath(null);
     setFilter('');
     kernel.setWindowTitle(win.id, `${basename(nextPath) === '/' ? 'Root' : basename(nextPath)} — File Explorer`);
@@ -105,6 +112,27 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     if (cwd !== '/') navigate(dirname(cwd));
   };
 
+  const selectItem = (e: React.MouseEvent, node: VfsNode) => {
+    e.stopPropagation();
+    if (e.shiftKey && lastSelectedPath) {
+      const a = entries.findIndex((item) => item.path === lastSelectedPath);
+      const b = entries.findIndex((item) => item.path === node.path);
+      if (a >= 0 && b >= 0) {
+        const [start, end] = a < b ? [a, b] : [b, a];
+        setSelectedPaths(entries.slice(start, end + 1).map((item) => item.path));
+        return;
+      }
+    }
+    if (e.ctrlKey || e.metaKey) {
+      setSelectedPaths((prev) =>
+        prev.includes(node.path) ? prev.filter((p) => p !== node.path) : [...prev, node.path],
+      );
+    } else {
+      setSelectedPaths([node.path]);
+    }
+    setLastSelectedPath(node.path);
+  };
+
   const createFolder = async () => {
     let idx = 1;
     let candidate = joinPath(cwd, 'New Folder');
@@ -113,7 +141,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       candidate = joinPath(cwd, `New Folder ${idx}`);
     }
     await kernel.vfs.mkdir(candidate, true);
-    setSelectedPath(candidate);
+    setSelectedPaths([candidate]);
     setRenamingPath(candidate);
     setRenameValue(basename(candidate));
   };
@@ -126,7 +154,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       candidate = joinPath(cwd, `untitled-${idx}.txt`);
     }
     await kernel.vfs.writeFile(candidate, '');
-    setSelectedPath(candidate);
+    setSelectedPaths([candidate]);
     setRenamingPath(candidate);
     setRenameValue(basename(candidate));
   };
@@ -139,25 +167,31 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     if (!trimmed || trimmed.includes('/') || trimmed === basename(oldPath)) return;
     try {
       const next = await kernel.vfs.rename(oldPath, joinPath(dirname(oldPath), trimmed));
-      setSelectedPath(next.path);
+      setSelectedPaths([next.path]);
     } catch (err) {
       kernel.notify('Rename failed', err instanceof Error ? err.message : String(err), 'error');
     }
   };
 
-  const deleteNode = async (node: VfsNode) => {
+  const deletePaths = async (paths: string[]) => {
+    if (paths.length === 0) return;
     try {
-      if (inTrash) {
-        await kernel.vfs.deleteFromTrash(node.path);
-        kernel.notify('Deleted permanently', `Removed ${node.name}`, 'info', 'explorer');
-      } else if (node.path.startsWith('/home/user/') && node.path !== TRASH_DIR) {
-        await kernel.vfs.moveToTrash(node.path);
-        kernel.notify('Moved to Recycle Bin', `${node.name} can be restored from Recycle Bin.`, 'info', 'explorer');
-      } else {
-        await kernel.vfs.delete(node.path, true);
-        kernel.notify('Deleted', `Removed ${node.name}`, 'info', 'explorer');
+      for (const p of paths) {
+        if (inTrash) {
+          await kernel.vfs.deleteFromTrash(p);
+        } else if (p.startsWith('/home/user/') && p !== TRASH_DIR) {
+          await kernel.vfs.moveToTrash(p);
+        } else {
+          await kernel.vfs.delete(p, true);
+        }
       }
-      if (selectedPath === node.path) setSelectedPath(null);
+      setSelectedPaths([]);
+      kernel.notify(
+        inTrash ? 'Deleted permanently' : 'Moved to Recycle Bin',
+        `${paths.length} item${paths.length === 1 ? '' : 's'} ${inTrash ? 'removed' : 'moved to Recycle Bin'}.`,
+        'info',
+        'explorer',
+      );
     } catch (err) {
       kernel.notify('Delete failed', err instanceof Error ? err.message : String(err), 'error');
     }
@@ -166,7 +200,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const restoreNode = async (node: VfsNode) => {
     try {
       const restored = await kernel.vfs.restoreFromTrash(node.path);
-      setSelectedPath(null);
+      setSelectedPaths([]);
       kernel.notify('Restored', `Restored to ${restored.path}`, 'success', 'explorer');
     } catch (err) {
       kernel.notify('Restore failed', err instanceof Error ? err.message : String(err), 'error');
@@ -175,7 +209,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const emptyTrash = async () => {
     const count = await kernel.vfs.emptyTrash();
-    setSelectedPath(null);
+    setSelectedPaths([]);
     kernel.notify(
       'Recycle Bin emptied',
       count > 0 ? `Permanently removed ${count} item${count === 1 ? '' : 's'}.` : 'Already empty.',
@@ -189,7 +223,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     for (const item of list) {
       await kernel.vfs.restoreFromTrash(item.path);
     }
-    setSelectedPath(null);
+    setSelectedPaths([]);
     kernel.notify('Restored all', `Restored ${list.length} item${list.length === 1 ? '' : 's'}.`, 'success', 'explorer');
   };
 
@@ -212,10 +246,66 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     }
   };
 
+  const handleDragStartItem = (e: React.DragEvent, node: VfsNode) => {
+    const paths = selectedPaths.includes(node.path) ? selectedPaths : [node.path];
+    e.dataTransfer.setData(AKOS_DRAG_MIME, JSON.stringify(paths));
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleDropOnDir = async (e: React.DragEvent, targetDir: string) => {
+    setDropTargetDir(null);
+    setDragOver(false);
+    const internal = e.dataTransfer.getData(AKOS_DRAG_MIME);
+    if (internal) {
+      e.preventDefault();
+      e.stopPropagation();
+      try {
+        const paths = JSON.parse(internal) as string[];
+        await kernel.movePathsToDir(paths, targetDir);
+        setSelectedPaths([]);
+      } catch {
+        // Ignore malformed drag payload
+      }
+      return;
+    }
+    if (e.dataTransfer.files?.length) {
+      e.preventDefault();
+      e.stopPropagation();
+      const count = await importHostFilesToVfs(kernel.vfs, targetDir, e.dataTransfer.files);
+      kernel.notify(
+        'Imported files',
+        `Copied ${count} file${count === 1 ? '' : 's'} into ${targetDir}`,
+        'success',
+        'explorer',
+      );
+    }
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if ((e.target as HTMLElement).tagName === 'INPUT') return;
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedPaths.length > 0 && !inTrash) {
+      e.preventDefault();
+      kernel.setClipboard('copy', selectedPaths);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selectedPaths.length > 0 && !inTrash) {
+      e.preventDefault();
+      kernel.setClipboard('cut', selectedPaths);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !inTrash) {
+      e.preventDefault();
+      void kernel.pasteClipboard(cwd);
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      setSelectedPaths(entries.map((item) => item.path));
+    } else if (e.key === 'Delete' && selectedPaths.length > 0) {
+      e.preventDefault();
+      void deletePaths(selectedPaths);
+    }
+  };
+
   const openNodeMenu = (e: React.MouseEvent, node: VfsNode) => {
     e.preventDefault();
     e.stopPropagation();
-    setSelectedPath(node.path);
+    const activePaths = selectedPaths.includes(node.path) ? selectedPaths : [node.path];
+    if (!selectedPaths.includes(node.path)) setSelectedPaths([node.path]);
     if (inTrash) {
       setMenu({
         x: e.clientX,
@@ -227,7 +317,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             label: 'Delete Permanently',
             danger: true,
             dividerBefore: true,
-            onSelect: () => void deleteNode(node),
+            onSelect: () => void deletePaths(activePaths),
           },
         ],
       });
@@ -263,15 +353,28 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             },
           ]),
       {
+        id: 'copy',
+        label: activePaths.length > 1 ? `Copy (${activePaths.length})` : 'Copy',
+        shortcut: 'Ctrl+C',
+        dividerBefore: true,
+        onSelect: () => kernel.setClipboard('copy', activePaths),
+      },
+      {
+        id: 'cut',
+        label: activePaths.length > 1 ? `Cut (${activePaths.length})` : 'Cut',
+        shortcut: 'Ctrl+X',
+        onSelect: () => kernel.setClipboard('cut', activePaths),
+      },
+      {
         id: 'term',
         label: 'Open in Terminal',
+        dividerBefore: true,
         onSelect: () =>
           kernel.openApp('terminal', { cwd: node.type === 'directory' ? node.path : cwd }),
       },
       {
         id: 'rename',
         label: 'Rename',
-        dividerBefore: true,
         onSelect: () => {
           setRenamingPath(node.path);
           setRenameValue(node.name);
@@ -288,10 +391,10 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       },
       {
         id: 'delete',
-        label: 'Delete',
+        label: activePaths.length > 1 ? `Move ${activePaths.length} to Trash` : 'Move to Recycle Bin',
         danger: true,
         dividerBefore: true,
-        onSelect: () => void deleteNode(node),
+        onSelect: () => void deletePaths(activePaths),
       },
     ];
     setMenu({ x: e.clientX, y: e.clientY, entries: items });
@@ -305,6 +408,17 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       entries: [
         { id: 'nf', label: 'New File', onSelect: () => void createFile() },
         { id: 'nd', label: 'New Folder', onSelect: () => void createFolder() },
+        ...(clipboard && clipboard.paths.length > 0 && !inTrash
+          ? [
+              {
+                id: 'paste',
+                label: `Paste (${clipboard.paths.length})`,
+                shortcut: 'Ctrl+V',
+                dividerBefore: true,
+                onSelect: () => void kernel.pasteClipboard(cwd),
+              },
+            ]
+          : []),
         {
           id: 'imp',
           label: 'Import from Computer…',
@@ -322,42 +436,59 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   };
 
   const crumbs = cwd === '/' ? [] : cwd.split('/').filter(Boolean);
-  const selectedNode = entries.find((n) => n.path === selectedPath) ?? null;
+  const selectedNodes = entries.filter((n) => selectedPaths.includes(n.path));
+  const selectedNode = selectedNodes.length === 1 ? selectedNodes[0] : null;
 
   return (
     <div
       className={`explorer ${dragOver ? 'explorer--drop' : ''}`}
+      tabIndex={0}
+      onKeyDown={handleKeyDown}
       onDragOver={(e) => {
-        if (!e.dataTransfer.types.includes('Files')) return;
+        if (
+          !e.dataTransfer.types.includes('Files') &&
+          !e.dataTransfer.types.includes(AKOS_DRAG_MIME)
+        ) {
+          return;
+        }
         e.preventDefault();
         e.stopPropagation();
-        if (!dragOver) setDragOver(true);
+        if (e.dataTransfer.types.includes('Files') && !dragOver) setDragOver(true);
       }}
       onDragLeave={(e) => {
         e.stopPropagation();
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
           setDragOver(false);
+          setDropTargetDir(null);
         }
       }}
-      onDrop={(e) => {
-        if (!e.dataTransfer.files?.length) return;
-        e.preventDefault();
-        e.stopPropagation();
-        setDragOver(false);
-        void importFiles(e.dataTransfer.files);
-      }}
+      onDrop={(e) => void handleDropOnDir(e, cwd)}
     >
       <aside className="explorer__sidebar">
         <div className="explorer__sidebar-title">Places</div>
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = cwd === item.path;
+          const isDrop = dropTargetDir === item.path;
           return (
             <button
               key={item.path}
               type="button"
-              className={`explorer__place ${active ? 'explorer__place--active' : ''}`}
+              data-akos-drop-dir={item.path}
+              className={`explorer__place ${active ? 'explorer__place--active' : ''} ${isDrop ? 'explorer__place--drop' : ''}`}
               onClick={() => navigate(item.path)}
+              onDragOver={(e) => {
+                if (
+                  e.dataTransfer.types.includes(AKOS_DRAG_MIME) ||
+                  e.dataTransfer.types.includes('Files')
+                ) {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  setDropTargetDir(item.path);
+                }
+              }}
+              onDragLeave={() => setDropTargetDir(null)}
+              onDrop={(e) => void handleDropOnDir(e, item.path)}
             >
               <Icon size={15} />
               <span>{item.label}</span>
@@ -369,55 +500,28 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       <div className="explorer__main">
         <div className="explorer__toolbar">
           <div className="explorer__nav-btns">
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={goBack}
-              disabled={histIdx === 0}
-              title="Back"
-            >
+            <button type="button" className="icon-btn" onClick={goBack} disabled={histIdx === 0} title="Back">
               <ArrowLeft size={15} />
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={goForward}
-              disabled={histIdx >= history.length - 1}
-              title="Forward"
-            >
+            <button type="button" className="icon-btn" onClick={goForward} disabled={histIdx >= history.length - 1} title="Forward">
               <ArrowRight size={15} />
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={goUp}
-              disabled={cwd === '/'}
-              title="Up"
-            >
+            <button type="button" className="icon-btn" onClick={goUp} disabled={cwd === '/'} title="Up">
               <ArrowUp size={15} />
             </button>
-            <button
-              type="button"
-              className="icon-btn"
-              onClick={() => setFilter('')}
-              title="Refresh"
-            >
+            <button type="button" className="icon-btn" onClick={() => setFilter('')} title="Refresh">
               <RefreshCw size={14} />
             </button>
           </div>
 
           <div className="explorer__breadcrumbs">
-            <button type="button" onClick={() => navigate('/')}>
-              /
-            </button>
+            <button type="button" onClick={() => navigate('/')}>/</button>
             {crumbs.map((part, idx) => {
               const target = '/' + crumbs.slice(0, idx + 1).join('/');
               return (
                 <span key={target} className="explorer__crumb">
                   <ChevronRight size={12} />
-                  <button type="button" onClick={() => navigate(target)}>
-                    {part}
-                  </button>
+                  <button type="button" onClick={() => navigate(target)}>{part}</button>
                 </span>
               );
             })}
@@ -438,43 +542,25 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         <div className="explorer__actions">
           {inTrash ? (
             <>
-              <button
-                type="button"
-                className="tool-btn"
-                disabled={entries.length === 0}
-                onClick={() => void restoreAllTrash()}
-              >
+              <button type="button" className="tool-btn" disabled={entries.length === 0} onClick={() => void restoreAllTrash()}>
                 <RotateCcw size={14} />
                 <span>Restore All</span>
               </button>
-              <button
-                type="button"
-                className="tool-btn tool-btn--danger"
-                disabled={entries.length === 0}
-                onClick={() => void emptyTrash()}
-              >
+              <button type="button" className="tool-btn tool-btn--danger" disabled={entries.length === 0} onClick={() => void emptyTrash()}>
                 <Trash2 size={14} />
                 <span>Empty Trash</span>
               </button>
               {selectedNode && (
-                <>
-                  <button
-                    type="button"
-                    className="tool-btn tool-btn--primary"
-                    onClick={() => void restoreNode(selectedNode)}
-                  >
-                    <RotateCcw size={14} />
-                    <span>Restore</span>
-                  </button>
-                  <button
-                    type="button"
-                    className="tool-btn tool-btn--danger"
-                    onClick={() => void deleteNode(selectedNode)}
-                  >
-                    <Trash2 size={14} />
-                    <span>Delete Forever</span>
-                  </button>
-                </>
+                <button type="button" className="tool-btn tool-btn--primary" onClick={() => void restoreNode(selectedNode)}>
+                  <RotateCcw size={14} />
+                  <span>Restore</span>
+                </button>
+              )}
+              {selectedPaths.length > 0 && (
+                <button type="button" className="tool-btn tool-btn--danger" onClick={() => void deletePaths(selectedPaths)}>
+                  <Trash2 size={14} />
+                  <span>Delete Forever</span>
+                </button>
               )}
             </>
           ) : (
@@ -487,29 +573,24 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                 <FilePlus2 size={14} />
                 <span>File</span>
               </button>
-              <button
-                type="button"
-                className="tool-btn"
-                onClick={() => fileInputRef.current?.click()}
-                title="Import files from your PC into AKOS"
-              >
+              <button type="button" className="tool-btn" onClick={() => fileInputRef.current?.click()} title="Import files from your PC into AKOS">
                 <Upload size={14} />
                 <span>Import</span>
               </button>
+              {clipboard && clipboard.paths.length > 0 && (
+                <button type="button" className="tool-btn tool-btn--primary" onClick={() => void kernel.pasteClipboard(cwd)} title={`Paste ${clipboard.paths.length} item(s)`}>
+                  <ClipboardPaste size={14} />
+                  <span>Paste ({clipboard.paths.length})</span>
+                </button>
+              )}
               {selectedNode && selectedNode.type === 'file' && (
                 <button
                   type="button"
                   className="tool-btn"
                   onClick={() => {
                     downloadVfsNodeToHost(selectedNode);
-                    kernel.notify(
-                      'Downloaded',
-                      `Saved ${selectedNode.name} to your computer.`,
-                      'success',
-                      'explorer',
-                    );
+                    kernel.notify('Downloaded', `Saved ${selectedNode.name} to your computer.`, 'success', 'explorer');
                   }}
-                  title="Download selected file to your PC"
                 >
                   <Download size={14} />
                   <span>Download</span>
@@ -529,40 +610,25 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                       );
                     });
                   }}
-                  title="Download selected folder as ZIP"
                 >
                   <Download size={14} />
                   <span>ZIP</span>
                 </button>
               )}
-              {selectedNode && (
-                <button
-                  type="button"
-                  className="tool-btn tool-btn--danger"
-                  onClick={() => void deleteNode(selectedNode)}
-                >
+              {selectedPaths.length > 0 && (
+                <button type="button" className="tool-btn tool-btn--danger" onClick={() => void deletePaths(selectedPaths)}>
                   <Trash2 size={14} />
-                  <span>Trash</span>
+                  <span>{selectedPaths.length > 1 ? `Trash (${selectedPaths.length})` : 'Trash'}</span>
                 </button>
               )}
             </>
           )}
           <div className="explorer__spacer" />
           <div className="seg-toggle">
-            <button
-              type="button"
-              className={view === 'grid' ? 'active' : ''}
-              onClick={() => setView('grid')}
-              title="Grid view"
-            >
+            <button type="button" className={view === 'grid' ? 'active' : ''} onClick={() => setView('grid')} title="Grid view">
               <LayoutGrid size={14} />
             </button>
-            <button
-              type="button"
-              className={view === 'list' ? 'active' : ''}
-              onClick={() => setView('list')}
-              title="List view"
-            >
+            <button type="button" className={view === 'list' ? 'active' : ''} onClick={() => setView('list')} title="List view">
               <List size={14} />
             </button>
           </div>
@@ -579,27 +645,48 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         </div>
 
         <div
+          data-akos-drop-dir={cwd}
           className={`explorer__content explorer__content--${view}`}
-          onClick={() => setSelectedPath(null)}
+          onClick={() => setSelectedPaths([])}
           onContextMenu={openBgMenu}
         >
           {entries.length === 0 ? (
             <div className="explorer__empty">
-              {filter ? 'No matching items in this directory.' : 'This folder is empty. Drop files here or click File / Folder above.'}
+              {filter
+                ? 'No matching items in this directory.'
+                : inTrash
+                  ? 'Recycle Bin is empty.'
+                  : 'This folder is empty. Drop files here or use File / Folder above.'}
             </div>
           ) : view === 'grid' ? (
             <div className="explorer__grid">
               {entries.map((node) => {
-                const selected = selectedPath === node.path;
+                const selected = selectedPaths.includes(node.path);
                 const isRenaming = renamingPath === node.path;
+                const isDrop = dropTargetDir === node.path;
                 return (
                   <div
                     key={node.path}
-                    className={`explorer-tile ${selected ? 'explorer-tile--selected' : ''}`}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setSelectedPath(node.path);
+                    draggable={!isRenaming}
+                    data-akos-drop-dir={node.type === 'directory' ? node.path : undefined}
+                    className={`explorer-tile ${selected ? 'explorer-tile--selected' : ''} ${isDrop ? 'explorer-tile--drop' : ''}`}
+                    onDragStart={(e) => handleDragStartItem(e, node)}
+                    onDragOver={(e) => {
+                      if (node.type !== 'directory') return;
+                      if (
+                        e.dataTransfer.types.includes(AKOS_DRAG_MIME) ||
+                        e.dataTransfer.types.includes('Files')
+                      ) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        setDropTargetDir(node.path);
+                      }
                     }}
+                    onDragLeave={() => setDropTargetDir(null)}
+                    onDrop={(e) => {
+                      if (node.type === 'directory') void handleDropOnDir(e, node.path);
+                    }}
+                    onClick={(e) => selectItem(e, node)}
                     onDoubleClick={(e) => {
                       e.stopPropagation();
                       openNode(node);
@@ -639,16 +726,31 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
               </thead>
               <tbody>
                 {entries.map((node) => {
-                  const selected = selectedPath === node.path;
+                  const selected = selectedPaths.includes(node.path);
                   const isRenaming = renamingPath === node.path;
                   return (
                     <tr
                       key={node.path}
-                      className={selected ? 'row--selected' : ''}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setSelectedPath(node.path);
+                      draggable={!isRenaming}
+                      data-akos-drop-dir={node.type === 'directory' ? node.path : undefined}
+                      className={`${selected ? 'row--selected' : ''} ${dropTargetDir === node.path ? 'row--drop' : ''}`}
+                      onDragStart={(e) => handleDragStartItem(e, node)}
+                      onDragOver={(e) => {
+                        if (node.type !== 'directory') return;
+                        if (
+                          e.dataTransfer.types.includes(AKOS_DRAG_MIME) ||
+                          e.dataTransfer.types.includes('Files')
+                        ) {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setDropTargetDir(node.path);
+                        }
                       }}
+                      onDragLeave={() => setDropTargetDir(null)}
+                      onDrop={(e) => {
+                        if (node.type === 'directory') void handleDropOnDir(e, node.path);
+                      }}
+                      onClick={(e) => selectItem(e, node)}
                       onDoubleClick={(e) => {
                         e.stopPropagation();
                         openNode(node);
@@ -675,9 +777,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                         )}
                       </td>
                       <td className="muted">{node.type === 'directory' ? 'Folder' : node.mimeType}</td>
-                      <td className="mono muted">
-                        {node.type === 'directory' ? '—' : formatBytes(node.size)}
-                      </td>
+                      <td className="mono muted">{node.type === 'directory' ? '—' : formatBytes(node.size)}</td>
                       <td className="muted">{new Date(node.updatedAt).toLocaleString()}</td>
                     </tr>
                   );
@@ -689,25 +789,23 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         </div>
 
         <footer className="explorer__status">
-          <span>{entries.length} item{entries.length === 1 ? '' : 's'}</span>
+          <span>
+            {entries.length} item{entries.length === 1 ? '' : 's'}
+            {selectedPaths.length > 0 ? ` · ${selectedPaths.length} selected` : ''}
+          </span>
           {selectedNode ? (
             <span className="mono">
               {selectedNode.path}
               {selectedNode.type === 'file' ? ` · ${formatBytes(selectedNode.size)}` : ''}
             </span>
           ) : (
-            <span className="muted">Tip: Drag real files from your PC into this folder</span>
+            <span className="muted">Ctrl+Click multi-select · Drag between Desktop &amp; Explorer</span>
           )}
         </footer>
       </div>
 
       {menu && (
-        <ContextMenu
-          x={menu.x}
-          y={menu.y}
-          entries={menu.entries}
-          onClose={() => setMenu(null)}
-        />
+        <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />
       )}
     </div>
   );

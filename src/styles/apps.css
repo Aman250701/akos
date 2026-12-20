@@ -358,6 +358,17 @@
   border-color: var(--accent);
 }
 
+.explorer-tile--drop,
+.explorer__place--drop,
+.data-table tr.row--drop td {
+  background: var(--accent-soft);
+  outline: 1.5px dashed var(--accent);
+}
+
+.explorer:focus {
+  outline: none;
+}
+
 .explorer-tile__name {
   font-size: 11.5px;
   text-align: center;
