@@ -28,6 +28,7 @@ import {
   TRASH_DIR,
   basename,
   dirname,
+  downloadFolderAsZip,
   downloadVfsNodeToHost,
   formatBytes,
   importHostFilesToVfs,
@@ -245,7 +246,22 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
               },
             },
           ]
-        : []),
+        : [
+            {
+              id: 'download-zip',
+              label: 'Download as ZIP',
+              onSelect: () => {
+                void downloadFolderAsZip(kernel.vfs, node.path).then((count) => {
+                  kernel.notify(
+                    'ZIP downloaded',
+                    `Packed ${count} file${count === 1 ? '' : 's'} into ${node.name}.zip.`,
+                    'success',
+                    'explorer',
+                  );
+                });
+              },
+            },
+          ]),
       {
         id: 'term',
         label: 'Open in Terminal',
@@ -497,6 +513,26 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                 >
                   <Download size={14} />
                   <span>Download</span>
+                </button>
+              )}
+              {selectedNode && selectedNode.type === 'directory' && (
+                <button
+                  type="button"
+                  className="tool-btn"
+                  onClick={() => {
+                    void downloadFolderAsZip(kernel.vfs, selectedNode.path).then((count) => {
+                      kernel.notify(
+                        'ZIP downloaded',
+                        `Packed ${count} file${count === 1 ? '' : 's'} into ${selectedNode.name}.zip.`,
+                        'success',
+                        'explorer',
+                      );
+                    });
+                  }}
+                  title="Download selected folder as ZIP"
+                >
+                  <Download size={14} />
+                  <span>ZIP</span>
                 </button>
               )}
               {selectedNode && (

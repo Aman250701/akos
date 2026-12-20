@@ -138,6 +138,42 @@ export function downloadVfsNodeToHost(node: VfsNode): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
+export async function downloadFolderAsZip(vfs: VirtualFileSystem, dirPath: string): Promise<number> {
+  const norm = normalizePath(dirPath);
+  const stat = vfs.stat(norm);
+  if (!stat || stat.type !== 'directory') {
+    throw new Error(`Not a directory: ${norm}`);
+  }
+  const { default: JSZip } = await import('jszip');
+  const zip = new JSZip();
+  const nodes = vfs.walk(norm);
+  let fileCount = 0;
+
+  for (const node of nodes) {
+    if (node.path === norm) continue;
+    const rel = node.path.slice(norm === '/' ? 1 : norm.length + 1);
+    if (!rel) continue;
+    if (node.type === 'directory') {
+      zip.folder(rel);
+    } else {
+      const buf = await vfsContentToBlob(node).arrayBuffer();
+      zip.file(rel, buf);
+      fileCount += 1;
+    }
+  }
+
+  const blob = await zip.generateAsync({ type: 'blob' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `${norm === '/' ? 'akos-root' : basename(norm)}.zip`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  return fileCount;
+}
+
 export async function importHostFilesToVfs(
   vfs: VirtualFileSystem,
   targetDir: string,
