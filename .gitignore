@@ -23,3 +23,4 @@ public/vm/*.img
 public/vm/*.iso
 public/vm/*.bin
 public/vm/*.wasm
+public/vm/alpine-*

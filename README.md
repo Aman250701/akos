@@ -46,14 +46,16 @@ npm run typecheck
 npm run build
 ```
 
-## Real Linux Subsystem (`v86` + Buildroot Linux 6.8)
+## Real Linux Subsystem (`v86` + Alpine Linux 3.25 + Buildroot 6.8)
 
-AKOS boots a real x86 Linux 6.8 kernel inside the **Terminal → Linux VM (v86)** tab via `v86` (lazy-loaded x86-to-WASM JIT) and `@xterm/xterm`, with **live two-way 9P sync** across all of `/home/user` (`Desktop`, `Documents`, `Downloads`, and binary-decoded `Pictures`), auto-linked under `~/` and entered on boot at `/mnt/home/user`.
+AKOS boots **Alpine Linux 3.25** (default, with `apk` package manager and VirtIO `net_device` networking via Wisp/WS/fetch relay for `apk add python3 git gcc`) or **Buildroot Linux 6.8** (fast minimal fallback) inside the **Terminal → Linux VM (v86)** tab via `v86` (lazy-loaded x86-to-WASM JIT) and `@xterm/xterm`, with **live two-way 9P sync** across all of `/home/user` (`Desktop`, `Documents`, `Downloads`, and binary-decoded `Pictures`), auto-linked under `~/` and entered on boot at `/mnt/home/user`.
 
 Fetch/copy the local runtime binaries (`public/vm/`, gitignored):
 
 ```bash
 npm run vm:setup
 ```
+
+> **Networking note:** Browsers cannot open raw TCP/UDP/ICMP sockets directly, so `apk add` / `curl` / `git clone` require a relay backend (`wisps://wisp.mercurywork.shop/v86/` by default, `wss://relay.widgetry.org/`, or a self-hosted local relay). Public relays can be rate-limited or offline; raw external ICMP `ping` is generally blocked by browser relays.
 
 Vite dev & preview servers send `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: credentialless` so `SharedArrayBuffer` is enabled automatically.

@@ -352,7 +352,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
               </div>
               <div className="info-tile">
                 <span className="info-tile__label">Linux Subsystem</span>
-                <span className="info-tile__val">v86 · Linux 6.8 (/mnt)</span>
+                <span className="info-tile__val">v86 · Alpine 3.25 / Buildroot</span>
               </div>
             </div>
 

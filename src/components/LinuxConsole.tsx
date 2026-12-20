@@ -10,8 +10,10 @@ import {
   Play,
   RotateCcw,
   Square,
+  Wifi,
 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
+import { NETWORK_PRESETS, type LinuxDistro } from '../kernel/linuxVm';
 
 export function LinuxConsole() {
   const vm = useSyncExternalStore(
@@ -53,7 +55,7 @@ export function LinuxConsole() {
         cyan: '#2dd4bf',
         white: '#f1f5f9',
       },
-      scrollback: 2000,
+      scrollback: 2500,
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
@@ -65,7 +67,8 @@ export function LinuxConsole() {
     if (buffered.length > 0) {
       term.write(buffered);
     } else {
-      term.writeln('\x1b[36m[AKOS]\x1b[0m Booting real Linux 6.8 (Buildroot) via v86 x86-to-WASM…');
+      const label = vm.distro === 'alpine' ? 'Alpine Linux 3.25 (virt)' : 'Buildroot Linux 6.8';
+      term.writeln(`\x1b[36m[AKOS]\x1b[0m Booting ${label} via v86 x86-to-WASM…`);
     }
 
     const unsubSerial = kernel.linux.onSerialByte((byte) => {
@@ -96,18 +99,24 @@ export function LinuxConsole() {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [vm.status]);
+  }, [vm.status, vm.distro]);
 
   const sabOk = typeof SharedArrayBuffer !== 'undefined';
   const coiOk = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
   const active = vm.status === 'booting' || vm.status === 'running';
+  const isAlpine = vm.distro === 'alpine';
+  const distroReady = vm.assetsReady ? vm.assetsReady[vm.distro] : null;
 
   return (
     <div className="linux-pane">
       {active && (
         <div className="linux-toolbar">
           <span className={`pill pill--${vm.status === 'running' ? 'ok' : 'amber'}`}>
-            {vm.status === 'running' ? 'Linux 6.8 Running' : 'Booting…'}
+            {vm.status === 'running'
+              ? isAlpine
+                ? 'Alpine 3.25 Live'
+                : 'Buildroot 6.8 Live'
+              : 'Booting…'}
           </span>
           {vm.autoSyncActive && (
             <span
@@ -119,6 +128,21 @@ export function LinuxConsole() {
           )}
           {vm.progressText && <span className="linux-progress">{vm.progressText}</span>}
           <div className="explorer__spacer" />
+          {vm.relayUrl && (
+            <button
+              type="button"
+              className="tool-btn"
+              disabled={vm.status !== 'running'}
+              onClick={() => {
+                kernel.linux.bringUpNetwork();
+                termRef.current?.focus();
+              }}
+              title="Bring up eth0 and request DHCP lease"
+            >
+              <Wifi size={13} />
+              <span>Net Up</span>
+            </button>
+          )}
           <button
             type="button"
             className="tool-btn"
@@ -127,7 +151,7 @@ export function LinuxConsole() {
               kernel.linux.mountBridge();
               termRef.current?.focus();
             }}
-            title="Ensure host9p is mounted at /mnt and list AKOS files"
+            title="Ensure host9p is mounted at /mnt and cd to /mnt/home/user"
           >
             <HardDrive size={13} />
             <span>Open /mnt</span>
@@ -137,7 +161,7 @@ export function LinuxConsole() {
             className="tool-btn"
             disabled={vm.status !== 'running'}
             onClick={() => void kernel.linux.syncVfsToGuest(false)}
-            title="Push Desktop & Documents from AKOS VFS into host9p"
+            title="Push all of /home/user into host9p"
           >
             <ArrowUpFromLine size={13} />
             <span>Sync VFS</span>
@@ -147,7 +171,7 @@ export function LinuxConsole() {
             className="tool-btn"
             disabled={vm.status !== 'running'}
             onClick={() => void kernel.linux.pullGuestToVfs()}
-            title="Pull modified files from host9p back into AKOS VFS"
+            title="Pull changes from /mnt/home/user back into AKOS VFS"
           >
             <ArrowDownToLine size={13} />
             <span>Pull</span>
@@ -183,16 +207,20 @@ export function LinuxConsole() {
           <div className="linux-card">
             <div className="linux-card__head">
               <div>
-                <h3>Linux 6.8 Subsystem (v86 / WASM)</h3>
+                <h3>Linux Subsystem (v86 / WASM)</h3>
                 <p>
-                  Boot a real Buildroot Linux 6.8 x86 kernel directly inside AKOS over a serial
-                  xterm.js console with a 9P filesystem bridge.
+                  Run real Alpine Linux 3.25 with <code>apk</code> and VirtIO networking (or fast
+                  Buildroot 6.8), bridged live to <code>/home/user</code>.
                 </p>
               </div>
-              <span className={`pill pill--${vm.status === 'error' ? 'amber' : 'ok'}`}>
+              <span
+                className={`pill pill--${
+                  vm.status === 'error' || distroReady === false ? 'amber' : 'ok'
+                }`}
+              >
                 {vm.status === 'error'
                   ? 'Attention'
-                  : vm.assetsReady === false
+                  : distroReady === false
                     ? 'Assets Missing'
                     : 'Ready'}
               </span>
@@ -200,15 +228,58 @@ export function LinuxConsole() {
 
             {vm.error && <div className="linux-error">{vm.error}</div>}
 
+            <div className="distro-grid">
+              {(
+                [
+                  {
+                    id: 'alpine' as LinuxDistro,
+                    title: 'Alpine Linux 3.25',
+                    badge: 'apk + net',
+                    desc: '256 MB RAM · Full package manager (python3, git, gcc, vim) + live VirtIO NIC.',
+                  },
+                  {
+                    id: 'buildroot' as LinuxDistro,
+                    title: 'Buildroot Linux 6.8',
+                    badge: 'fast',
+                    desc: '128 MB RAM · Minimal BusyBox kernel for instant shell testing.',
+                  },
+                ] as const
+              ).map((item) => (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`distro-card ${vm.distro === item.id ? 'active' : ''}`}
+                  onClick={() => kernel.linux.setDistro(item.id)}
+                >
+                  <div className="distro-card__head">
+                    <span className="distro-card__title">{item.title}</span>
+                    <span className="pill pill--muted">{item.badge}</span>
+                  </div>
+                  <p className="distro-card__desc">{item.desc}</p>
+                </button>
+              ))}
+            </div>
+
+            <div className="linux-net-row">
+              <label htmlFor="akos-relay-select">
+                <Wifi size={13} />
+                <span>Network Backend (net_device)</span>
+              </label>
+              <select
+                id="akos-relay-select"
+                className="linux-select"
+                value={vm.relayUrl}
+                onChange={(e) => kernel.linux.setRelayUrl(e.target.value)}
+              >
+                {NETWORK_PRESETS.map((p) => (
+                  <option key={p.id} value={p.relayUrl}>
+                    {p.label} {p.relayUrl ? `(${p.relayUrl})` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+
             <div className="linux-grid">
-              <div className="linux-stat">
-                <span className="linux-stat__label">Kernel Image</span>
-                <span className="linux-stat__val mono">buildroot-bzimage68.bin</span>
-              </div>
-              <div className="linux-stat">
-                <span className="linux-stat__label">Memory Allocation</span>
-                <span className="linux-stat__val">128 MB RAM (x86 JIT)</span>
-              </div>
               <div className="linux-stat">
                 <span className="linux-stat__label">SharedArrayBuffer</span>
                 <span className={`linux-stat__val ${sabOk && coiOk ? 'text-ok' : 'text-warn'}`}>
@@ -228,7 +299,7 @@ export function LinuxConsole() {
                 onClick={() => void kernel.linux.start()}
               >
                 <Play size={14} />
-                <span>Boot Linux 6.8</span>
+                <span>{isAlpine ? 'Boot Alpine 3.25' : 'Boot Buildroot 6.8'}</span>
               </button>
               <button
                 type="button"

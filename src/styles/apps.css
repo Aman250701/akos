@@ -610,6 +610,81 @@
   height: 100%;
 }
 
+.distro-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.distro-card {
+  padding: 11px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  background: rgba(4, 7, 14, 0.55);
+  text-align: left;
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.distro-card:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+
+.distro-card.active {
+  border-color: var(--accent);
+  background: rgba(56, 189, 248, 0.1);
+}
+
+.distro-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.distro-card__title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #f8fafc;
+}
+
+.distro-card__desc {
+  margin: 5px 0 0;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: #94a3b8;
+}
+
+.linux-net-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.linux-net-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #cbd5e1;
+  font-weight: 500;
+}
+
+.linux-select {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  background: rgba(4, 7, 14, 0.72);
+  color: #f1f5f9;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.linux-select:focus {
+  border-color: var(--accent);
+}
+
 /* ── Notes & Code Editor ─────────────────────────────────── */
 .editor {
   display: flex;

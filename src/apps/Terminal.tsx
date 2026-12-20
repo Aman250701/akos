@@ -187,7 +187,13 @@ export function Terminal({ win }: TerminalProps) {
                   : 'pill--muted'
             }`}
           >
-            {vm.status === 'running' ? 'live' : vm.status === 'booting' ? 'booting' : 'Linux 6.8'}
+            {vm.status === 'running'
+              ? 'live'
+              : vm.status === 'booting'
+                ? 'booting'
+                : vm.distro === 'alpine'
+                  ? 'Alpine 3.25'
+                  : 'Buildroot 6.8'}
           </span>
         </button>
       </div>

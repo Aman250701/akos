@@ -130,9 +130,9 @@ const DEFAULT_MOUNTS: MountEntry[] = [
   {
     mountPoint: '/mnt/linux',
     fsType: '9p-v86',
-    source: 'v86://buildroot-bzimage68.bin',
+    source: 'v86://alpine-3.25|buildroot-6.8',
     status: 'mounted',
-    description: '9P host share auto-mounted at /mnt inside the built-in v86 Linux 6.8 VM.',
+    description: 'Live two-way 9P host share bridged to /mnt/home/user inside Alpine 3.25 or Buildroot 6.8.',
   },
 ];
 

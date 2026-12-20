@@ -1,19 +1,56 @@
-import type { V86 } from 'v86';
+import type { V86, V86Options } from 'v86';
 import type { TypedEventBus } from './eventBus';
 import type { ProcessManager } from './processManager';
 import type { KernelEventMap } from './types';
 import { guessMimeType, type VirtualFileSystem } from './vfs';
 
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
+export type LinuxDistro = 'alpine' | 'buildroot';
+
+export interface LinuxNetworkPreset {
+  id: string;
+  label: string;
+  relayUrl: string;
+  description: string;
+}
+
+export const NETWORK_PRESETS: LinuxNetworkPreset[] = [
+  {
+    id: 'wisp',
+    label: 'Wisp Relay (apk / git)',
+    relayUrl: 'wisps://wisp.mercurywork.shop/v86/',
+    description: 'Public Wisp relay tunneling full TCP/DNS/TLS traffic.',
+  },
+  {
+    id: 'wsproxy',
+    label: 'WS Proxy (widgetry)',
+    relayUrl: 'wss://relay.widgetry.org/',
+    description: 'Classic v86 WebSocket ethernet relay.',
+  },
+  {
+    id: 'fetch',
+    label: 'Browser Fetch',
+    relayUrl: 'fetch',
+    description: 'Built-in fetch adapter (HTTP/CORS-limited, no external relay).',
+  },
+  {
+    id: 'off',
+    label: 'Offline',
+    relayUrl: '',
+    description: 'Disable emulated NIC.',
+  },
+];
 
 export interface LinuxVmSnapshot {
   status: LinuxVmStatus;
+  distro: LinuxDistro;
+  relayUrl: string;
   error: string | null;
   progressText: string;
   startedAt: number | null;
   pid: number | null;
   mountReady: boolean;
-  assetsReady: boolean | null;
+  assetsReady: Record<LinuxDistro, boolean> | null;
   syncedFileCount: number;
   autoSyncActive: boolean;
   lastSyncAt: number | null;
@@ -40,15 +77,21 @@ const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;
 const S_IFREG = 0o100000;
 
-const MAX_SCROLLBACK_BYTES = 131072; // 128 KB ring buffer
+const MAX_SCROLLBACK_BYTES = 196608; // 192 KB ring buffer
 const HOME_ROOT = '/home/user';
 const HOME_SUBDIRS = ['Desktop', 'Documents', 'Downloads', 'Pictures'];
+
+const ALPINE_VERSION = 'v3.25';
+const ALPINE_ISO_SIZE = 53477376;
 
 const VM_PATHS = {
   wasm: '/vm/v86.wasm',
   bios: '/vm/seabios.bin',
   vgaBios: '/vm/vgabios.bin',
-  bzimage: '/vm/buildroot-bzimage68.bin',
+  buildrootBzimage: '/vm/buildroot-bzimage68.bin',
+  alpineKernel: '/vm/alpine-vmlinuz-virt',
+  alpineInitrd: '/vm/alpine-initramfs-virt',
+  alpineIso: '/vm/alpine-virt-3.25.1-x86.iso',
 };
 
 function getFs9p(emu: V86): Fs9pLike | null {
@@ -187,12 +230,15 @@ export class LinuxVmManager {
   private syncTimer: number | null = null;
   private pullDebounce: number | null = null;
   private vfsUnsub: (() => void) | null = null;
+  private autoLoginSent = false;
   private homeLinkSent = false;
   private serialTail = '';
   private reconciling = false;
 
   private state: LinuxVmSnapshot = {
     status: 'idle',
+    distro: 'alpine',
+    relayUrl: NETWORK_PRESETS[0].relayUrl,
     error: null,
     progressText: '',
     startedAt: null,
@@ -232,6 +278,16 @@ export class LinuxVmManager {
     return new Uint8Array(this.byteBuffer);
   }
 
+  setDistro(distro: LinuxDistro): void {
+    if (this.isRunning()) return;
+    this.setState({ distro, error: null });
+  }
+
+  setRelayUrl(relayUrl: string): void {
+    if (this.isRunning()) return;
+    this.setState({ relayUrl, error: null });
+  }
+
   private setState(patch: Partial<LinuxVmSnapshot>): void {
     this.state = { ...this.state, ...patch };
     for (const cb of this.stateListeners) cb();
@@ -244,58 +300,97 @@ export class LinuxVmManager {
     }
     for (const cb of this.serialListeners) cb(byte);
 
-    // Detect Buildroot's first shell prompt (~% or ~#) once per boot to link ~/ and cd into /mnt/home/user
-    if (!this.homeLinkSent && this.state.status === 'running') {
-      this.serialTail = (this.serialTail + String.fromCharCode(byte)).slice(-160);
-      const clean = stripAnsi(this.serialTail);
-      if (/(?:~|\/root)\s*[%#]\s*$/.test(clean)) {
-        this.homeLinkSent = true;
-        window.setTimeout(() => {
-          if (!this.emulator || this.state.status !== 'running') return;
-          const initCmd = [
-            'grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt',
-            `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
-            `cd /mnt${HOME_ROOT} && ls`,
-          ].join('; ');
-          this.emulator.serial0_send(`${initCmd}\n`);
-        }, 140);
-      }
+    if (this.state.status !== 'running') return;
+
+    this.serialTail = (this.serialTail + String.fromCharCode(byte)).slice(-200);
+    const clean = stripAnsi(this.serialTail);
+
+    // 1. Auto-login on Alpine Linux live ISO (`localhost login:`)
+    if (this.state.distro === 'alpine' && !this.autoLoginSent && /login:\s*$/.test(clean)) {
+      this.autoLoginSent = true;
+      window.setTimeout(() => {
+        this.emulator?.serial0_send('root\n');
+      }, 180);
+      return;
+    }
+
+    // 2. On first root prompt, mount 9P at /mnt, link ~/ folders, configure apk + DHCP, and cd to /mnt/home/user
+    if (!this.homeLinkSent && /(?:~|\/root)\s*[%#]\s*$/.test(clean)) {
+      this.homeLinkSent = true;
+      window.setTimeout(() => {
+        if (!this.emulator || this.state.status !== 'running') return;
+        const cmds: string[] = [];
+
+        if (this.state.distro === 'alpine') {
+          cmds.push('modprobe virtio_net 9pnet_virtio 9p 2>/dev/null || true');
+          cmds.push('mkdir -p /mnt');
+          if (this.state.relayUrl) {
+            cmds.push(
+              `printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories`,
+            );
+            cmds.push('ip link set eth0 up 2>/dev/null && (udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 &)');
+          }
+        }
+
+        cmds.push(
+          'grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt',
+        );
+        cmds.push(
+          `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
+        );
+        cmds.push(`cd /mnt${HOME_ROOT} && ls`);
+
+        this.emulator.serial0_send(`${cmds.join('; ')}\n`);
+      }, 180);
     }
   }
 
-  async checkAssets(force = false): Promise<boolean> {
+  async checkAssets(force = false): Promise<Record<LinuxDistro, boolean>> {
     if (!force && this.state.assetsReady !== null) {
       return this.state.assetsReady;
     }
-    try {
-      const checks = await Promise.all(
-        Object.values(VM_PATHS).map((url) =>
-          fetch(url, { method: 'HEAD' })
-            .then((r) => r.ok)
-            .catch(() => false),
-        ),
-      );
-      const ok = checks.every(Boolean);
-      this.setState({ assetsReady: ok });
-      return ok;
-    } catch {
-      this.setState({ assetsReady: false });
-      return false;
-    }
+    const probe = (url: string) =>
+      fetch(url, { method: 'HEAD' })
+        .then((r) => r.ok)
+        .catch(() => false);
+
+    const [wasm, bios, vga, br, ak, ai, aiso] = await Promise.all([
+      probe(VM_PATHS.wasm),
+      probe(VM_PATHS.bios),
+      probe(VM_PATHS.vgaBios),
+      probe(VM_PATHS.buildrootBzimage),
+      probe(VM_PATHS.alpineKernel),
+      probe(VM_PATHS.alpineInitrd),
+      probe(VM_PATHS.alpineIso),
+    ]);
+    const baseOk = wasm && bios && vga;
+    const result: Record<LinuxDistro, boolean> = {
+      alpine: baseOk && ak && ai && aiso,
+      buildroot: baseOk && br,
+    };
+    this.setState({ assetsReady: result });
+    return result;
   }
 
-  async start(): Promise<void> {
+  async start(overrideDistro?: LinuxDistro): Promise<void> {
     if (this.state.status === 'booting' || this.state.status === 'running') {
       return;
     }
 
+    const distro = overrideDistro ?? this.state.distro;
+    const relayUrl = this.state.relayUrl.trim();
+    const isAlpine = distro === 'alpine';
+    const memMb = isAlpine ? 256 : 128;
+
     this.byteBuffer = [];
     this.knownGuestFiles.clear();
     this.knownGuestDirs.clear();
+    this.autoLoginSent = false;
     this.homeLinkSent = false;
     this.serialTail = '';
 
     this.setState({
+      distro,
       status: 'booting',
       error: null,
       progressText: 'Checking VM runtime assets…',
@@ -307,43 +402,69 @@ export class LinuxVmManager {
     });
 
     const ready = await this.checkAssets(true);
-    if (!ready) {
+    if (!ready[distro]) {
       this.setState({
         status: 'error',
-        error: 'VM assets missing in public/vm/. Run `npm run vm:setup` to download v86 BIOS and Buildroot Linux.',
+        error: `Assets for ${isAlpine ? 'Alpine Linux 3.25' : 'Buildroot 6.8'} are missing in public/vm/. Run \`npm run vm:setup\` to download them.`,
         progressText: '',
       });
       return;
     }
 
     try {
-      this.setState({ progressText: 'Initializing x86-to-WASM CPU & 128 MB RAM…' });
+      this.setState({
+        progressText: `Starting ${isAlpine ? 'Alpine Linux 3.25' : 'Buildroot 6.8'} (${memMb} MB RAM)…`,
+      });
 
       const proc = this.procs.spawnDaemon({
         appId: 'linux',
-        name: 'v86-linux',
-        command: 'v86 --bzimage=buildroot-bzimage68.bin --mem=128M',
+        name: isAlpine ? 'v86-alpine' : 'v86-buildroot',
+        command: isAlpine
+          ? `v86 --alpine=3.25 --mem=${memMb}M${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`
+          : `v86 --bzimage=buildroot-bzimage68.bin --mem=${memMb}M`,
         user: 'root',
-        memoryMb: 128,
+        memoryMb: memMb,
       });
       this.setState({ pid: proc.pid });
 
       const { V86: V86Ctor } = await import('v86');
-      const emulator = new V86Ctor({
+
+      const options: V86Options = {
         wasm_path: VM_PATHS.wasm,
-        memory_size: 128 * 1024 * 1024,
-        vga_memory_size: 2 * 1024 * 1024,
+        memory_size: memMb * 1024 * 1024,
+        vga_memory_size: 4 * 1024 * 1024,
         bios: { url: VM_PATHS.bios },
         vga_bios: { url: VM_PATHS.vgaBios },
-        bzimage: { url: VM_PATHS.bzimage },
-        cmdline: 'console=ttyS0 tsc=reliable mitigations=off random.trust_cpu=on',
         filesystem: {},
         disable_keyboard: true,
         disable_mouse: true,
         disable_speaker: true,
         autostart: true,
-      });
+      };
 
+      if (isAlpine) {
+        options.bzimage = { url: VM_PATHS.alpineKernel };
+        options.initrd = { url: VM_PATHS.alpineInitrd };
+        options.cdrom = {
+          url: VM_PATHS.alpineIso,
+          async: true,
+          size: ALPINE_ISO_SIZE,
+        };
+        options.cmdline =
+          'console=ttyS0,115200 modules=loop,squashfs,sd-mod,usb-storage,sr_mod,ata_piix,virtio_net,9pnet_virtio,9p tsc=reliable mitigations=off quiet';
+      } else {
+        options.bzimage = { url: VM_PATHS.buildrootBzimage };
+        options.cmdline = 'console=ttyS0 tsc=reliable mitigations=off random.trust_cpu=on';
+      }
+
+      if (relayUrl) {
+        options.net_device = {
+          type: 'virtio',
+          relay_url: relayUrl,
+        };
+      }
+
+      const emulator = new V86Ctor(options);
       this.emulator = emulator;
 
       emulator.add_listener('download-progress', (evt) => {
@@ -402,7 +523,6 @@ export class LinuxVmManager {
   private enableLiveSync(): void {
     this.disableLiveSync();
 
-    // AKOS -> Linux real-time sync on VFS mutations
     this.vfsUnsub = this.bus.on('vfs:change', ({ path, op }) => {
       if (this.ignoreVfsEvents || !this.emulator) return;
       if (op === 'reset' || path === '/' || path === HOME_ROOT) {
@@ -414,7 +534,6 @@ export class LinuxVmManager {
       }
     });
 
-    // Linux -> AKOS reconciliation loop (catches writes, touch, mkdir, rm, mv inside /mnt/home/user)
     this.syncTimer = window.setInterval(() => {
       void this.reconcileGuestToVfs(true);
     }, 1500);
@@ -490,7 +609,6 @@ export class LinuxVmManager {
           }
         }
       }
-      // Refresh signature cache cleanly from fs9p so our watcher doesn't immediately re-pull it
       const tree = collectGuestTree(fs9p, HOME_ROOT);
       this.knownGuestFiles = tree.files;
       this.knownGuestDirs = tree.dirs;
@@ -508,7 +626,7 @@ export class LinuxVmManager {
       try {
         await emu.destroy();
       } catch {
-        // Ignore teardown errors from already-stopped emulator
+        // Ignore teardown errors
       }
     }
     if (this.state.pid !== null) {
@@ -516,6 +634,7 @@ export class LinuxVmManager {
     }
     this.knownGuestFiles.clear();
     this.knownGuestDirs.clear();
+    this.autoLoginSent = false;
     this.homeLinkSent = false;
     this.serialTail = '';
     this.setState({
@@ -532,8 +651,9 @@ export class LinuxVmManager {
   }
 
   async restart(): Promise<void> {
+    const distro = this.state.distro;
     await this.stop();
-    await this.start();
+    await this.start(distro);
   }
 
   sendInput(data: string): void {
@@ -541,9 +661,16 @@ export class LinuxVmManager {
     this.emulator.serial0_send(data);
   }
 
+  bringUpNetwork(): void {
+    if (!this.emulator || this.state.status !== 'running') return;
+    this.emulator.serial0_send(
+      'modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip addr show eth0\n',
+    );
+  }
+
   mountBridge(): void {
     if (!this.emulator || this.state.status !== 'running') return;
-    const cmd = `grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt; cd /mnt${HOME_ROOT} && ls -la\n`;
+    const cmd = `modprobe 9pnet_virtio 9p 2>/dev/null || true; mkdir -p /mnt; grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt; cd /mnt${HOME_ROOT} && ls -la\n`;
     this.emulator.serial0_send(cmd);
   }
 
@@ -583,7 +710,6 @@ export class LinuxVmManager {
         }
       }
 
-      // Remove stale files that were deleted in AKOS before a manual sync
       const currentTree = collectGuestTree(fs9p, HOME_ROOT);
       for (const guestFile of currentTree.files.keys()) {
         if (!validFiles.has(guestFile)) {
@@ -640,7 +766,6 @@ export class LinuxVmManager {
       const nextTree = collectGuestTree(fs9p, HOME_ROOT);
       if (!nextTree.dirs.has(HOME_ROOT)) return 0;
 
-      // 1. Create new directories made in Linux
       for (const dir of [...nextTree.dirs].sort((a, b) => a.length - b.length)) {
         if (dir === HOME_ROOT) continue;
         if (!this.vfs.exists(dir)) {
@@ -649,7 +774,6 @@ export class LinuxVmManager {
         }
       }
 
-      // 2. Pull newly created or modified files from Linux into AKOS VFS
       for (const [path, sig] of nextTree.files.entries()) {
         const prevSig = this.knownGuestFiles.get(path);
         if (prevSig === sig) continue;
@@ -662,11 +786,10 @@ export class LinuxVmManager {
             changed += 1;
           }
         } catch {
-          // Ignore transient read errors while Linux is mid-write
+          // Ignore transient read errors while guest is writing
         }
       }
 
-      // 3. Remove files deleted in Linux
       for (const oldFile of this.knownGuestFiles.keys()) {
         if (!nextTree.files.has(oldFile) && this.vfs.exists(oldFile)) {
           try {
@@ -678,7 +801,6 @@ export class LinuxVmManager {
         }
       }
 
-      // 4. Remove directories deleted in Linux (deepest first)
       for (const oldDir of [...this.knownGuestDirs].sort((a, b) => b.length - a.length)) {
         if (oldDir === HOME_ROOT) continue;
         if (!nextTree.dirs.has(oldDir) && this.vfs.exists(oldDir)) {
