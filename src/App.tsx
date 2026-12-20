@@ -13,6 +13,7 @@ import { Launcher } from './components/Launcher';
 import { Notifications } from './components/Notifications';
 import { TopBar } from './components/TopBar';
 import { WindowFrame } from './components/WindowFrame';
+import { WindowSwitcher } from './components/WindowSwitcher';
 import { useKernelBoot, useKernelState } from './kernel/hooks';
 import { kernel } from './kernel/kernel';
 import type { SnapZone, WindowState } from './kernel/types';
@@ -47,6 +48,9 @@ export function App() {
   const state = useKernelState();
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [snapZone, setSnapZone] = useState<SnapZone>(null);
+  const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [switcherWins, setSwitcherWins] = useState<WindowState[]>([]);
+  const [switcherIdx, setSwitcherIdx] = useState(0);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -62,12 +66,52 @@ export function App() {
         kernel.openApp('terminal');
       } else if (e.altKey && e.key === 'Tab') {
         e.preventDefault();
-        kernel.cycleFocus();
+        const cur = kernel.getSnapshot();
+        if (cur.windows.length === 0) return;
+        if (!switcherOpen) {
+          const ordered = [...cur.windows].sort((a, b) => b.zIndex - a.zIndex);
+          const startIdx = ordered.length > 1 ? (e.shiftKey ? ordered.length - 1 : 1) : 0;
+          setSwitcherWins(ordered);
+          setSwitcherIdx(startIdx);
+          setSwitcherOpen(true);
+        } else {
+          setSwitcherIdx((i) =>
+            e.shiftKey
+              ? (i - 1 + switcherWins.length) % switcherWins.length
+              : (i + 1) % switcherWins.length,
+          );
+        }
+      } else if (e.key === 'Escape' && switcherOpen) {
+        e.preventDefault();
+        setSwitcherOpen(false);
+      } else if (e.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
+        const cur = kernel.getSnapshot();
+        const active = cur.windows.find((w) => w.id === cur.activeWindowId);
+        if (!active) return;
+        e.preventDefault();
+        if (e.key === 'ArrowLeft') kernel.snapWindow(active.id, 'left');
+        else if (e.key === 'ArrowRight') kernel.snapWindow(active.id, 'right');
+        else if (e.key === 'ArrowUp') kernel.toggleMaximizeWindow(active.id);
+        else if (e.key === 'ArrowDown') {
+          if (active.state === 'maximized') kernel.toggleMaximizeWindow(active.id);
+          else kernel.minimizeWindow(active.id);
+        }
+      }
+    };
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.key === 'Alt' && switcherOpen) {
+        const chosen = switcherWins[switcherIdx];
+        setSwitcherOpen(false);
+        if (chosen) kernel.focusWindow(chosen.id);
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [state.booted]);
+    window.addEventListener('keyup', onKeyUp);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+    };
+  }, [state.booted, switcherOpen, switcherWins, switcherIdx]);
 
   const activeWindow = state.windows.find((w) => w.id === state.activeWindowId) ?? null;
   const procCount = kernel.procs.list().length;
@@ -123,6 +167,17 @@ export function App() {
             onClose={() => setLauncherOpen(false)}
             vfsVersion={state.vfsVersion}
           />
+
+          {switcherOpen && (
+            <WindowSwitcher
+              windows={switcherWins}
+              selectedIndex={switcherIdx}
+              onSelect={(winId) => {
+                setSwitcherOpen(false);
+                kernel.focusWindow(winId);
+              }}
+            />
+          )}
 
           <Notifications items={state.notifications} />
         </>
