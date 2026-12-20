@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { Trash2 } from 'lucide-react';
-import { APP_MANIFESTS } from '../kernel/appRegistry';
+import { APP_MAP } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import { WALLPAPERS } from '../kernel/theme';
 import type {
@@ -32,6 +33,13 @@ interface DesktopItem {
 interface IconPos {
   x: number;
   y: number;
+}
+
+interface DragGhostState {
+  item: DesktopItem;
+  x: number;
+  y: number;
+  count: number;
 }
 
 const LAYOUT_PATH = '/etc/akos/desktop-layout.json';
@@ -66,6 +74,8 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [positions, setPositions] = useState<Record<string, IconPos>>({});
   const [draggingId, setDraggingId] = useState<string | null>(null);
+  const [dragGhost, setDragGhost] = useState<DragGhostState | null>(null);
+  const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
     null,
   );
@@ -81,6 +91,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
 
   const wallpaper = WALLPAPERS[settings.wallpaper] ?? WALLPAPERS.aurora;
 
+  // Reload icon positions whenever boot completes or layout changes (e.g., dragging from Dock)
   useEffect(() => {
     if (!booted) return;
     try {
@@ -93,7 +104,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     } catch {
       // Ignore corrupt layout file
     }
-  }, [booted]);
+  }, [booted, vfsVersion]);
 
   const persistPositions = (next: Record<string, IconPos>) => {
     setPositions(next);
@@ -104,12 +115,16 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
 
   const items = useMemo<DesktopItem[]>(() => {
     if (!booted || !settings.showDesktopIcons) return [];
-    const appItems: DesktopItem[] = APP_MANIFESTS.filter((m) => m.desktopIcon).map((m) => ({
-      id: `app:${m.id}`,
-      label: m.shortName,
-      kind: 'app',
-      appId: m.id,
-    }));
+    const shortcutIds = kernel.getDesktopShortcuts();
+    const appItems: DesktopItem[] = shortcutIds
+      .map((id) => APP_MAP[id])
+      .filter(Boolean)
+      .map((m) => ({
+        id: `app:${m.id}`,
+        label: m.shortName,
+        kind: 'app' as const,
+        appId: m.id,
+      }));
 
     let fileItems: DesktopItem[] = [];
     try {
@@ -117,7 +132,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       fileItems = desktopDir.map((node) => ({
         id: `vfs:${node.path}`,
         label: node.name,
-        kind: 'file',
+        kind: 'file' as const,
         node,
       }));
     } catch {
@@ -130,7 +145,37 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     };
     return [...appItems, trashItem, ...fileItems];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [booted, vfsVersion, settings.showDesktopIcons]);
+  }, [booted, vfsVersion, settings.showDesktopIcons, settings.desktopShortcuts]);
+
+  // Collision-free slot allocation so new shortcuts/files never overlap existing icons
+  const effectivePositions = useMemo<Record<string, IconPos>>(() => {
+    const map: Record<string, IconPos> = {};
+    const occupied: IconPos[] = [];
+    const overlaps = (a: IconPos, b: IconPos) =>
+      Math.abs(a.x - b.x) < ICON_W - 10 && Math.abs(a.y - b.y) < ICON_H - 10;
+
+    for (const item of items) {
+      if (positions[item.id]) {
+        const clamped = clampPos(positions[item.id].x, positions[item.id].y);
+        map[item.id] = clamped;
+        occupied.push(clamped);
+      }
+    }
+
+    let slot = 0;
+    for (const item of items) {
+      if (map[item.id]) continue;
+      let candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y);
+      while (slot < 120 && occupied.some((o) => overlaps(o, candidate))) {
+        slot += 1;
+        candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y);
+      }
+      map[item.id] = candidate;
+      occupied.push(candidate);
+      slot += 1;
+    }
+    return map;
+  }, [items, positions]);
 
   const openItem = (item: DesktopItem) => {
     if (item.kind === 'trash') {
@@ -239,7 +284,16 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         onSelect: () => openItem(item),
       },
     ];
-    if (item.kind === 'trash') {
+    if (item.kind === 'app' && item.appId) {
+      const targetAppId = item.appId;
+      entries.push({
+        id: 'remove-shortcut',
+        label: 'Remove Shortcut from Desktop',
+        danger: true,
+        dividerBefore: true,
+        onSelect: () => void kernel.removeDesktopShortcut(targetAppId),
+      });
+    } else if (item.kind === 'trash') {
       entries.push({
         id: 'empty-trash',
         label: 'Empty Recycle Bin',
@@ -300,6 +354,30 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     setMenu({ x: e.clientX, y: e.clientY, entries });
   };
 
+  const findDropDirUnderPoint = (
+    clientX: number,
+    clientY: number,
+    excludedPaths: Set<string>,
+  ): string | null => {
+    const stack = document.elementsFromPoint(clientX, clientY);
+    for (const node of stack) {
+      if (!(node instanceof HTMLElement)) continue;
+      const targetEl = node.closest('[data-akos-drop-dir]') as HTMLElement | null;
+      const dropDir = targetEl?.dataset.akosDropDir;
+      if (!dropDir) continue;
+      // Ignore dropping onto itself or into a descendant of a dragged folder
+      let invalid = false;
+      for (const p of excludedPaths) {
+        if (dropDir === p || dropDir.startsWith(`${p}/`)) {
+          invalid = true;
+          break;
+        }
+      }
+      if (!invalid) return dropDir;
+    }
+    return null;
+  };
+
   const handleIconPointerDown = (
     e: React.PointerEvent<HTMLButtonElement>,
     item: DesktopItem,
@@ -307,15 +385,27 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   ) => {
     if (e.button !== 0) return;
     e.stopPropagation();
-    if (e.ctrlKey || e.metaKey) {
-      setSelectedIds((prev) =>
-        prev.includes(item.id) ? prev.filter((id) => id !== item.id) : [...prev, item.id],
-      );
-    } else if (!selectedIds.includes(item.id)) {
-      setSelectedIds([item.id]);
-    }
+    const nextSelected =
+      e.ctrlKey || e.metaKey
+        ? selectedIds.includes(item.id)
+          ? selectedIds.filter((id) => id !== item.id)
+          : [...selectedIds, item.id]
+        : selectedIds.includes(item.id)
+          ? selectedIds
+          : [item.id];
+    setSelectedIds(nextSelected);
 
-    const origin = positions[item.id] ?? defaultPosition(index);
+    const draggedPaths =
+      item.kind === 'file' && item.node
+        ? nextSelected.includes(item.id)
+          ? items
+              .filter((it) => nextSelected.includes(it.id) && it.kind === 'file' && it.node)
+              .map((it) => it.node!.path)
+          : [item.node.path]
+        : [];
+    const excludedSet = new Set(draggedPaths);
+
+    const origin = effectivePositions[item.id] ?? positions[item.id] ?? defaultPosition(index);
     const startX = e.clientX;
     const startY = e.clientY;
     const el = e.currentTarget;
@@ -333,7 +423,17 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         setDraggingId(item.id);
       }
       latestPos = clampPos(origin.x + dx, origin.y + dy);
-      setPositions((prev) => ({ ...prev, [item.id]: latestPos }));
+      // Floating portal ghost renders above ALL windows and folders
+      setDragGhost({
+        item,
+        x: ev.clientX,
+        y: ev.clientY,
+        count: Math.max(1, draggedPaths.length),
+      });
+
+      if (draggedPaths.length > 0) {
+        setDropTargetDir(findDropDirUnderPoint(ev.clientX, ev.clientY, excludedSet));
+      }
     };
 
     const onUp = (ev: PointerEvent) => {
@@ -341,26 +441,19 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
       el.removeEventListener('pointercancel', onUp);
+
       if (moved) {
         suppressClickRef.current = item.id;
         setDraggingId(null);
+        setDragGhost(null);
+        setDropTargetDir(null);
 
-        // Allow dragging Desktop VFS files directly onto an open File Explorer window/folder
-        if (item.kind === 'file' && item.node) {
-          const hit = document
-            .elementsFromPoint(ev.clientX, ev.clientY)
-            .find((node) => node instanceof HTMLElement && node.dataset.akosDropDir) as
-            | HTMLElement
-            | undefined;
-          const dropDir = hit?.dataset.akosDropDir;
+        // Drop onto Desktop folder, Recycle Bin, or open File Explorer folder/sidebar
+        if (draggedPaths.length > 0) {
+          const dropDir = findDropDirUnderPoint(ev.clientX, ev.clientY, excludedSet);
           if (dropDir) {
-            const draggedPaths = selectedIds.includes(item.id)
-              ? items
-                  .filter((it) => selectedIds.includes(it.id) && it.kind === 'file' && it.node)
-                  .map((it) => it.node!.path)
-              : [item.node.path];
             void kernel.movePathsToDir(draggedPaths, dropDir);
-            setPositions((prev) => ({ ...prev, [item.id]: origin }));
+            setSelectedIds([]);
             window.setTimeout(() => {
               if (suppressClickRef.current === item.id) suppressClickRef.current = null;
             }, 80);
@@ -368,7 +461,6 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
           }
         }
 
-        // Subtle 8px alignment snap on release for crisp spacing
         const snapped = clampPos(
           Math.round(latestPos.x / 8) * 8,
           Math.round(latestPos.y / 8) * 8,
@@ -436,7 +528,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         const bottom = top + height;
         const hits = items
           .filter((it, idx) => {
-            const p = positions[it.id] ?? defaultPosition(idx);
+            const p = effectivePositions[it.id] ?? defaultPosition(idx);
             const c = clampPos(p.x, p.y);
             return c.x < right && c.x + ICON_W > left && c.y < bottom && c.y + ICON_H > top;
           })
@@ -513,19 +605,27 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
           {items.map((item, idx) => {
             const selected = selectedIds.includes(item.id);
             const dragging = draggingId === item.id;
-            const pos = positions[item.id] ?? defaultPosition(idx);
+            const dropDir =
+              item.kind === 'trash'
+                ? TRASH_DIR
+                : item.kind === 'file' && item.node?.type === 'directory'
+                  ? item.node.path
+                  : undefined;
+            const isDropTarget = Boolean(dropDir && dropTargetDir === dropDir);
+            const pos = effectivePositions[item.id] ?? defaultPosition(idx);
             const clamped = clampPos(pos.x, pos.y);
             return (
               <button
                 key={item.id}
                 type="button"
-                className={`desktop-icon ${selected ? 'desktop-icon--selected' : ''} ${dragging ? 'desktop-icon--dragging' : ''}`}
+                data-akos-drop-dir={dropDir}
+                className={`desktop-icon ${selected ? 'desktop-icon--selected' : ''} ${dragging ? 'desktop-icon--ghost-source' : ''} ${isDropTarget ? 'desktop-icon--drop-target' : ''}`}
                 style={{ left: clamped.x, top: clamped.y }}
                 onPointerDown={(e) => handleIconPointerDown(e, item, idx)}
                 onClick={(e) => {
                   e.stopPropagation();
                   if (suppressClickRef.current === item.id) return;
-                  setSelectedIds([item.id]);
+                  if (!e.ctrlKey && !e.metaKey) setSelectedIds([item.id]);
                 }}
                 onDoubleClick={(e) => {
                   e.stopPropagation();
@@ -552,6 +652,34 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
           })}
         </div>
       )}
+
+      {dragGhost &&
+        createPortal(
+          <div
+            className="drag-ghost"
+            style={{ left: dragGhost.x, top: dragGhost.y }}
+          >
+            <span className="desktop-icon__glyph">
+              {dragGhost.item.kind === 'app' && dragGhost.item.appId && (
+                <AppIcon appId={dragGhost.item.appId} size="lg" />
+              )}
+              {dragGhost.item.kind === 'trash' && (
+                <span className="desktop-file-tile">
+                  <Trash2 size={24} className="muted" />
+                </span>
+              )}
+              {dragGhost.item.kind === 'file' && dragGhost.item.node && (
+                <span className="desktop-file-tile">
+                  <FileTypeIcon node={dragGhost.item.node} size={26} />
+                </span>
+              )}
+            </span>
+            <span className="desktop-icon__label">
+              {dragGhost.count > 1 ? `${dragGhost.count} items` : dragGhost.item.label}
+            </span>
+          </div>,
+          document.body,
+        )}
 
       {marquee && (
         <div

@@ -695,11 +695,17 @@ export class AkosKernel {
   movePathsToDir = async (paths: string[], targetDir: string): Promise<number> => {
     if (paths.length === 0 || targetDir === TRASH_DIR) {
       if (targetDir === TRASH_DIR) {
+        let trashed = 0;
         for (const p of paths) {
-          if (p.startsWith('/home/user/') && p !== TRASH_DIR) await this.vfs.moveToTrash(p);
+          if (p.startsWith('/home/user/') && p !== TRASH_DIR && !p.startsWith(`${TRASH_DIR}/`)) {
+            await this.vfs.moveToTrash(p);
+            trashed += 1;
+          }
         }
-        this.notify('Moved to Recycle Bin', `Moved ${paths.length} item${paths.length === 1 ? '' : 's'}.`, 'info', 'explorer');
-        return paths.length;
+        if (trashed > 0) {
+          this.notify('Moved to Recycle Bin', `Moved ${trashed} item${trashed === 1 ? '' : 's'}.`, 'info', 'explorer');
+        }
+        return trashed;
       }
       return 0;
     }
@@ -719,6 +725,52 @@ export class AkosKernel {
       this.notify('Moved', `Moved ${moved} item${moved === 1 ? '' : 's'} to ${targetDir}.`, 'success', 'explorer');
     }
     return moved;
+  };
+
+  getDesktopShortcuts = (): AppId[] => {
+    if (Array.isArray(this.state.settings.desktopShortcuts)) {
+      return this.state.settings.desktopShortcuts;
+    }
+    return APP_MANIFESTS.filter((m) => m.desktopIcon).map((m) => m.id);
+  };
+
+  addDesktopShortcut = async (appId: AppId, pos?: { x: number; y: number }): Promise<void> => {
+    const current = this.getDesktopShortcuts();
+    if (!current.includes(appId)) {
+      await this.updateSettings({ desktopShortcuts: [...current, appId] });
+    }
+    if (pos) {
+      const layoutPath = '/etc/akos/desktop-layout.json';
+      let layout: Record<string, { x: number; y: number }> = {};
+      try {
+        if (this.vfs.exists(layoutPath)) {
+          layout = JSON.parse(this.vfs.readFile(layoutPath)) as Record<string, { x: number; y: number }>;
+        }
+      } catch {
+        layout = {};
+      }
+      const maxX = Math.max(18, window.innerWidth - 100);
+      const maxY = Math.max(50, window.innerHeight - 174);
+      layout[`app:${appId}`] = {
+        x: Math.round(Math.max(8, Math.min(maxX, pos.x)) / 8) * 8,
+        y: Math.round(Math.max(40, Math.min(maxY, pos.y)) / 8) * 8,
+      };
+      await this.vfs.writeFile(layoutPath, JSON.stringify(layout, null, 2) + '\n');
+    }
+    const manifest = getAppManifest(appId);
+    this.notify(
+      current.includes(appId) ? 'Shortcut moved' : 'Shortcut created',
+      `${manifest.name} is on your Desktop.`,
+      'success',
+      appId,
+    );
+  };
+
+  removeDesktopShortcut = async (appId: AppId): Promise<void> => {
+    const current = this.getDesktopShortcuts();
+    if (!current.includes(appId)) return;
+    await this.updateSettings({ desktopShortcuts: current.filter((id) => id !== appId) });
+    this.notify('Shortcut removed', `Removed ${getAppManifest(appId).name} from Desktop.`, 'info');
   };
 
   exportVfsBackup = (): void => {

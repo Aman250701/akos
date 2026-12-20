@@ -1,8 +1,11 @@
+import { useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { LayoutGrid } from 'lucide-react';
-import { APP_MANIFESTS } from '../kernel/appRegistry';
+import { APP_MANIFESTS, getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
-import type { AppId, WindowState } from '../kernel/types';
+import type { AppId, ContextMenuEntry, WindowState } from '../kernel/types';
 import { AppIcon } from './AppIcon';
+import { ContextMenu } from './ContextMenu';
 
 interface DockProps {
   windows: WindowState[];
@@ -10,13 +13,30 @@ interface DockProps {
   onOpenLauncher: () => void;
 }
 
+interface DockDragState {
+  appId: AppId;
+  name: string;
+  x: number;
+  y: number;
+}
+
 export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
+  const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
+    null,
+  );
+  const [dragGhost, setDragGhost] = useState<DockDragState | null>(null);
+  const suppressClickRef = useRef<AppId | null>(null);
+
   const pinnedIds = new Set<AppId>(APP_MANIFESTS.filter((m) => m.pinnedToDock).map((m) => m.id));
   const items = APP_MANIFESTS.filter(
     (m) => pinnedIds.has(m.id) || windows.some((w) => w.appId === m.id),
   );
 
   const handleClick = (appId: AppId) => {
+    if (suppressClickRef.current === appId) {
+      suppressClickRef.current = null;
+      return;
+    }
     const appWins = windows.filter((w) => w.appId === appId);
     if (appWins.length === 0) {
       kernel.openApp(appId);
@@ -29,6 +49,91 @@ export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
     }
     const topWin = [...appWins].sort((a, b) => b.zIndex - a.zIndex)[0];
     if (topWin) kernel.focusWindow(topWin.id);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>, appId: AppId) => {
+    if (e.button !== 0) return;
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    let dragging = false;
+
+    const onMove = (ev: PointerEvent) => {
+      if (!dragging && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 10) return;
+      dragging = true;
+      setDragGhost({
+        appId,
+        name: getAppManifest(appId).shortName,
+        x: ev.clientX,
+        y: ev.clientY,
+      });
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      el.releasePointerCapture(e.pointerId);
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      if (dragging) {
+        suppressClickRef.current = appId;
+        setDragGhost(null);
+        // If dropped above the dock area, create/move a Desktop shortcut there
+        const overDock = Boolean(
+          document
+            .elementsFromPoint(ev.clientX, ev.clientY)
+            .find((n) => n instanceof HTMLElement && n.classList.contains('dock')),
+        );
+        if (!overDock && ev.clientY < window.innerHeight - 86) {
+          void kernel.addDesktopShortcut(appId, { x: ev.clientX - 44, y: ev.clientY - 40 });
+        }
+        window.setTimeout(() => {
+          if (suppressClickRef.current === appId) suppressClickRef.current = null;
+        }, 120);
+      }
+    };
+
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+  };
+
+  const openDockMenu = (e: React.MouseEvent, appId: AppId) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const manifest = getAppManifest(appId);
+    const hasShortcut = kernel.getDesktopShortcuts().includes(appId);
+    const appWins = windows.filter((w) => w.appId === appId);
+    const entries: ContextMenuEntry[] = [
+      {
+        id: 'open',
+        label: appWins.length > 0 ? `Open New ${manifest.shortName}` : `Open ${manifest.name}`,
+        onSelect: () => kernel.openApp(appId),
+      },
+      {
+        id: 'shortcut',
+        label: hasShortcut ? 'Remove Shortcut from Desktop' : 'Add Shortcut to Desktop',
+        dividerBefore: true,
+        onSelect: () => {
+          if (hasShortcut) void kernel.removeDesktopShortcut(appId);
+          else void kernel.addDesktopShortcut(appId);
+        },
+      },
+      ...(appWins.length > 0
+        ? [
+            {
+              id: 'close-all',
+              label: appWins.length > 1 ? `Close All (${appWins.length})` : 'Close Window',
+              danger: true,
+              dividerBefore: true,
+              onSelect: () => {
+                for (const w of appWins) kernel.closeWindow(w.id);
+              },
+            },
+          ]
+        : []),
+    ];
+    setMenu({ x: e.clientX, y: e.clientY, entries });
   };
 
   return (
@@ -58,8 +163,10 @@ export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
               key={manifest.id}
               type="button"
               className={`dock__item ${isActive ? 'dock__item--active' : ''} ${isRunning ? 'dock__item--running' : ''}`}
+              onPointerDown={(e) => handlePointerDown(e, manifest.id)}
               onClick={() => handleClick(manifest.id)}
-              title={manifest.name}
+              onContextMenu={(e) => openDockMenu(e, manifest.id)}
+              title={`${manifest.name} (Right-click or drag to Desktop for shortcut)`}
               aria-label={manifest.name}
             >
               <AppIcon appId={manifest.id} size="md" />
@@ -69,6 +176,19 @@ export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
           );
         })}
       </nav>
+
+      {dragGhost &&
+        createPortal(
+          <div className="drag-ghost" style={{ left: dragGhost.x, top: dragGhost.y }}>
+            <AppIcon appId={dragGhost.appId} size="lg" />
+            <span className="desktop-icon__label">+ {dragGhost.name}</span>
+          </div>,
+          document.body,
+        )}
+
+      {menu && (
+        <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />
+      )}
     </div>
   );
 }
