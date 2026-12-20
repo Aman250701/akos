@@ -421,8 +421,8 @@ Type 'help' inside Terminal for the complete command reference.
 AKOS includes a real x86-to-WASM Linux 6.8 VM powered by v86 + Buildroot.
 Open Terminal -> "Linux VM (v86)" and click "Boot Linux 6.8" to start it.
 
-Use "Sync VFS" to push /home/user/Desktop and /home/user/Documents into the
-9P share, then click "Open /mnt" inside Linux (host9p auto-mounts at /mnt).
+All of /home/user (Desktop, Documents, Downloads, Pictures) syncs live
+two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
 `,
       },
     ];

@@ -60,7 +60,7 @@ export class AkosKernel {
   };
 
   constructor() {
-    this.linux = new LinuxVmManager(this.vfs, this.procs, (title, body, level) => {
+    this.linux = new LinuxVmManager(this.vfs, this.procs, this.bus, (title, body, level) => {
       this.notify(title, body, level, 'terminal');
     });
     this.bus.on('vfs:change', () => {

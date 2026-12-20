@@ -109,6 +109,14 @@ export function LinuxConsole() {
           <span className={`pill pill--${vm.status === 'running' ? 'ok' : 'amber'}`}>
             {vm.status === 'running' ? 'Linux 6.8 Running' : 'Booting…'}
           </span>
+          {vm.autoSyncActive && (
+            <span
+              className="pill pill--muted"
+              title="Two-way sync active across all of /home/user"
+            >
+              Auto-Sync · {vm.syncedFileCount}
+            </span>
+          )}
           {vm.progressText && <span className="linux-progress">{vm.progressText}</span>}
           <div className="explorer__spacer" />
           <button
@@ -208,8 +216,8 @@ export function LinuxConsole() {
                 </span>
               </div>
               <div className="linux-stat">
-                <span className="linux-stat__label">9P VFS Bridge</span>
-                <span className="linux-stat__val mono">/mnt/home/user ↔ /home/user</span>
+                <span className="linux-stat__label">9P VFS Bridge (Live Two-Way)</span>
+                <span className="linux-stat__val mono">~/ &amp; /mnt/home/user ↔ /home/user</span>
               </div>
             </div>
 

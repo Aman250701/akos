@@ -1,6 +1,8 @@
 import type { V86 } from 'v86';
+import type { TypedEventBus } from './eventBus';
 import type { ProcessManager } from './processManager';
-import type { VirtualFileSystem } from './vfs';
+import type { KernelEventMap } from './types';
+import { guessMimeType, type VirtualFileSystem } from './vfs';
 
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
 
@@ -13,12 +15,35 @@ export interface LinuxVmSnapshot {
   mountReady: boolean;
   assetsReady: boolean | null;
   syncedFileCount: number;
+  autoSyncActive: boolean;
+  lastSyncAt: number | null;
+}
+
+interface Fs9pInode {
+  mode: number;
+  size: number;
+  mtime?: number;
+}
+
+interface Fs9pLike {
+  inodes: Record<number, Fs9pInode>;
+  SearchPath(path: string): { id: number; parentid: number; name: string };
+  CreateDirectory(name: string, parentid: number): number;
+  GetChildren(parentid: number): string[];
+  DeleteNode(path: string): void;
 }
 
 type StateListener = () => void;
 type SerialListener = (byte: number) => void;
 
+const S_IFMT = 0o170000;
+const S_IFDIR = 0o040000;
+const S_IFREG = 0o100000;
+
 const MAX_SCROLLBACK_BYTES = 131072; // 128 KB ring buffer
+const HOME_ROOT = '/home/user';
+const HOME_SUBDIRS = ['Desktop', 'Documents', 'Downloads', 'Pictures'];
+
 const VM_PATHS = {
   wasm: '/vm/v86.wasm',
   bios: '/vm/seabios.bin',
@@ -26,15 +51,12 @@ const VM_PATHS = {
   bzimage: '/vm/buildroot-bzimage68.bin',
 };
 
-interface Fs9pLike {
-  SearchPath(path: string): { id: number; parentid: number; name: string };
-  CreateDirectory(name: string, parentid: number): number;
+function getFs9p(emu: V86): Fs9pLike | null {
+  return (emu as unknown as { fs9p?: Fs9pLike }).fs9p ?? null;
 }
 
-const SYNC_ROOTS = ['/home/user/Desktop', '/home/user/Documents'];
-
 function ensureGuestDir(emu: V86, dirPath: string): boolean {
-  const fs9p = (emu as unknown as { fs9p?: Fs9pLike }).fs9p;
+  const fs9p = getFs9p(emu);
   if (!fs9p) return false;
   const parts = dirPath.split('/').filter(Boolean);
   let current = '';
@@ -51,6 +73,103 @@ function ensureGuestDir(emu: V86, dirPath: string): boolean {
   return parentId >= 0;
 }
 
+function encodeVfsContentToBytes(content: string): Uint8Array {
+  const encoder = new TextEncoder();
+  if (content.startsWith('data:image/svg+xml;charset=utf-8,')) {
+    try {
+      return encoder.encode(decodeURIComponent(content.slice('data:image/svg+xml;charset=utf-8,'.length)));
+    } catch {
+      return encoder.encode(content);
+    }
+  }
+  const base64Match = /^data:([^;]+);base64,(.*)$/s.exec(content);
+  if (base64Match) {
+    try {
+      const bin = atob(base64Match[2]);
+      const out = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+      return out;
+    } catch {
+      return encoder.encode(content);
+    }
+  }
+  return encoder.encode(content);
+}
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let bin = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    bin += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return btoa(bin);
+}
+
+function decodeGuestBytesToVfs(path: string, bytes: Uint8Array): { content: string; mimeType: string } {
+  const mimeType = guessMimeType(path);
+  const lower = path.toLowerCase();
+  if (lower.endsWith('.svg')) {
+    const text = new TextDecoder().decode(bytes);
+    const trimmed = text.trimStart();
+    if (trimmed.startsWith('<svg') || trimmed.startsWith('<?xml')) {
+      return {
+        content: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(text)}`,
+        mimeType: 'image/svg+xml',
+      };
+    }
+    return { content: text, mimeType: 'image/svg+xml' };
+  }
+  if (/\.(png|jpg|jpeg|webp|gif)$/.test(lower)) {
+    return {
+      content: `data:${mimeType};base64,${bytesToBase64(bytes)}`,
+      mimeType,
+    };
+  }
+  return { content: new TextDecoder().decode(bytes), mimeType };
+}
+
+function stripAnsi(input: string): string {
+  // eslint-disable-next-line no-control-regex
+  return input.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
+}
+
+function collectGuestTree(
+  fs9p: Fs9pLike,
+  rootPath: string,
+): { files: Map<string, string>; dirs: Set<string> } {
+  const files = new Map<string, string>();
+  const dirs = new Set<string>();
+  const root = fs9p.SearchPath(rootPath);
+  if (!root || root.id < 0) return { files, dirs };
+
+  const visit = (path: string, id: number) => {
+    const inode = fs9p.inodes[id];
+    if (!inode) return;
+    const kind = inode.mode & S_IFMT;
+    if (kind === S_IFDIR) {
+      dirs.add(path);
+      let children: string[] = [];
+      try {
+        children = fs9p.GetChildren(id);
+      } catch {
+        children = [];
+      }
+      for (const name of children) {
+        const childPath = path === '/' ? `/${name}` : `${path}/${name}`;
+        const child = fs9p.SearchPath(childPath);
+        if (child && child.id >= 0) {
+          visit(childPath, child.id);
+        }
+      }
+    } else if (kind === S_IFREG) {
+      files.set(path, `${inode.size}:${inode.mtime ?? 0}`);
+    }
+  };
+
+  visit(rootPath, root.id);
+  return { files, dirs };
+}
+
 export class LinuxVmManager {
   private emulator: V86 | null = null;
   private stateListeners = new Set<StateListener>();
@@ -58,9 +177,20 @@ export class LinuxVmManager {
   private byteBuffer: number[] = [];
   private vfs: VirtualFileSystem;
   private procs: ProcessManager;
+  private bus: TypedEventBus<KernelEventMap>;
   private onNotify: (title: string, body: string, level: 'info' | 'success' | 'warning' | 'error') => void;
-  private syncedPaths = new Set<string>();
-  private ignoreWrites = false;
+
+  private knownGuestFiles = new Map<string, string>();
+  private knownGuestDirs = new Set<string>();
+  private ignoreGuestWrites = false;
+  private ignoreVfsEvents = false;
+  private syncTimer: number | null = null;
+  private pullDebounce: number | null = null;
+  private vfsUnsub: (() => void) | null = null;
+  private homeLinkSent = false;
+  private serialTail = '';
+  private reconciling = false;
+
   private state: LinuxVmSnapshot = {
     status: 'idle',
     error: null,
@@ -70,15 +200,19 @@ export class LinuxVmManager {
     mountReady: false,
     assetsReady: null,
     syncedFileCount: 0,
+    autoSyncActive: false,
+    lastSyncAt: null,
   };
 
   constructor(
     vfs: VirtualFileSystem,
     procs: ProcessManager,
+    bus: TypedEventBus<KernelEventMap>,
     onNotify: (title: string, body: string, level: 'info' | 'success' | 'warning' | 'error') => void,
   ) {
     this.vfs = vfs;
     this.procs = procs;
+    this.bus = bus;
     this.onNotify = onNotify;
   }
 
@@ -109,6 +243,24 @@ export class LinuxVmManager {
       this.byteBuffer.splice(0, this.byteBuffer.length - MAX_SCROLLBACK_BYTES);
     }
     for (const cb of this.serialListeners) cb(byte);
+
+    // Detect Buildroot's first shell prompt (~% or ~#) once per boot to link ~/ and cd into /mnt/home/user
+    if (!this.homeLinkSent && this.state.status === 'running') {
+      this.serialTail = (this.serialTail + String.fromCharCode(byte)).slice(-160);
+      const clean = stripAnsi(this.serialTail);
+      if (/(?:~|\/root)\s*[%#]\s*$/.test(clean)) {
+        this.homeLinkSent = true;
+        window.setTimeout(() => {
+          if (!this.emulator || this.state.status !== 'running') return;
+          const initCmd = [
+            'grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt',
+            `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
+            `cd /mnt${HOME_ROOT} && ls`,
+          ].join('; ');
+          this.emulator.serial0_send(`${initCmd}\n`);
+        }, 140);
+      }
+    }
   }
 
   async checkAssets(force = false): Promise<boolean> {
@@ -138,7 +290,11 @@ export class LinuxVmManager {
     }
 
     this.byteBuffer = [];
-    this.syncedPaths.clear();
+    this.knownGuestFiles.clear();
+    this.knownGuestDirs.clear();
+    this.homeLinkSent = false;
+    this.serialTail = '';
+
     this.setState({
       status: 'booting',
       error: null,
@@ -146,6 +302,8 @@ export class LinuxVmManager {
       startedAt: Date.now(),
       mountReady: false,
       syncedFileCount: 0,
+      autoSyncActive: false,
+      lastSyncAt: null,
     });
 
     const ready = await this.checkAssets(true);
@@ -213,12 +371,9 @@ export class LinuxVmManager {
         this.setState({ mountReady: true });
       });
 
-      emulator.add_listener('9p-write-end', ([filename]) => {
-        if (this.ignoreWrites || !filename) return;
-        const clean = filename.startsWith('/') ? filename : `/${filename}`;
-        if (clean.startsWith('/home/user/')) {
-          this.syncedPaths.add(clean);
-        }
+      emulator.add_listener('9p-write-end', () => {
+        if (this.ignoreGuestWrites) return;
+        this.schedulePullFromGuest();
       });
 
       emulator.add_listener('emulator-ready', async () => {
@@ -227,6 +382,7 @@ export class LinuxVmManager {
           progressText: '',
         });
         await this.syncVfsToGuest(true);
+        this.enableLiveSync();
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
@@ -243,7 +399,109 @@ export class LinuxVmManager {
     }
   }
 
+  private enableLiveSync(): void {
+    this.disableLiveSync();
+
+    // AKOS -> Linux real-time sync on VFS mutations
+    this.vfsUnsub = this.bus.on('vfs:change', ({ path, op }) => {
+      if (this.ignoreVfsEvents || !this.emulator) return;
+      if (op === 'reset' || path === '/' || path === HOME_ROOT) {
+        void this.syncVfsToGuest(true);
+        return;
+      }
+      if (path.startsWith(`${HOME_ROOT}/`)) {
+        void this.pushPathToGuest(path, op === 'delete');
+      }
+    });
+
+    // Linux -> AKOS reconciliation loop (catches writes, touch, mkdir, rm, mv inside /mnt/home/user)
+    this.syncTimer = window.setInterval(() => {
+      void this.reconcileGuestToVfs(true);
+    }, 1500);
+
+    this.setState({ autoSyncActive: true });
+  }
+
+  private disableLiveSync(): void {
+    if (this.vfsUnsub) {
+      this.vfsUnsub();
+      this.vfsUnsub = null;
+    }
+    if (this.syncTimer !== null) {
+      window.clearInterval(this.syncTimer);
+      this.syncTimer = null;
+    }
+    if (this.pullDebounce !== null) {
+      window.clearTimeout(this.pullDebounce);
+      this.pullDebounce = null;
+    }
+    this.setState({ autoSyncActive: false });
+  }
+
+  private schedulePullFromGuest(): void {
+    if (this.pullDebounce !== null) window.clearTimeout(this.pullDebounce);
+    this.pullDebounce = window.setTimeout(() => {
+      this.pullDebounce = null;
+      void this.reconcileGuestToVfs(true);
+    }, 180);
+  }
+
+  private async pushPathToGuest(path: string, isDelete: boolean): Promise<void> {
+    const emu = this.emulator;
+    const fs9p = emu ? getFs9p(emu) : null;
+    if (!emu || !fs9p) return;
+
+    this.ignoreGuestWrites = true;
+    try {
+      if (isDelete) {
+        try {
+          fs9p.DeleteNode(path);
+        } catch {
+          // Node may already be absent in guest
+        }
+        for (const f of [...this.knownGuestFiles.keys()]) {
+          if (f === path || f.startsWith(`${path}/`)) this.knownGuestFiles.delete(f);
+        }
+        for (const d of [...this.knownGuestDirs]) {
+          if (d === path || d.startsWith(`${path}/`)) this.knownGuestDirs.delete(d);
+        }
+        this.setState({ syncedFileCount: this.knownGuestFiles.size, lastSyncAt: Date.now() });
+        return;
+      }
+
+      const nodes = this.vfs.walk(path);
+      if (nodes.length === 0) {
+        await this.syncVfsToGuest(true);
+        return;
+      }
+
+      for (const node of nodes) {
+        if (node.type === 'directory') {
+          ensureGuestDir(emu, node.path);
+          this.knownGuestDirs.add(node.path);
+        } else {
+          const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
+          ensureGuestDir(emu, parentDir);
+          const bytes = encodeVfsContentToBytes(node.content ?? '');
+          try {
+            await emu.create_file(node.path, bytes);
+          } catch {
+            // Skip if file creation fails
+          }
+        }
+      }
+      // Refresh signature cache cleanly from fs9p so our watcher doesn't immediately re-pull it
+      const tree = collectGuestTree(fs9p, HOME_ROOT);
+      this.knownGuestFiles = tree.files;
+      this.knownGuestDirs = tree.dirs;
+      this.setState({ syncedFileCount: this.knownGuestFiles.size, lastSyncAt: Date.now() });
+    } finally {
+      this.ignoreGuestWrites = false;
+    }
+  }
+
   async stop(): Promise<void> {
+    this.disableLiveSync();
     const emu = this.emulator;
     this.emulator = null;
     if (emu) {
@@ -256,7 +514,10 @@ export class LinuxVmManager {
     if (this.state.pid !== null) {
       this.procs.terminate(this.state.pid, true);
     }
-    this.syncedPaths.clear();
+    this.knownGuestFiles.clear();
+    this.knownGuestDirs.clear();
+    this.homeLinkSent = false;
+    this.serialTail = '';
     this.setState({
       status: 'idle',
       error: null,
@@ -265,6 +526,8 @@ export class LinuxVmManager {
       pid: null,
       mountReady: false,
       syncedFileCount: 0,
+      autoSyncActive: false,
+      lastSyncAt: null,
     });
   }
 
@@ -280,85 +543,179 @@ export class LinuxVmManager {
 
   mountBridge(): void {
     if (!this.emulator || this.state.status !== 'running') return;
-    // Buildroot auto-mounts host9p on /mnt; fall back to mounting if unmounted.
-    const cmd =
-      'grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt; ls -la /mnt/home/user/Desktop /mnt/home/user/Documents\n';
+    const cmd = `grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt; cd /mnt${HOME_ROOT} && ls -la\n`;
     this.emulator.serial0_send(cmd);
   }
 
   async syncVfsToGuest(silent = false): Promise<number> {
     const emu = this.emulator;
-    if (!emu) return 0;
+    const fs9p = emu ? getFs9p(emu) : null;
+    if (!emu || !fs9p) return 0;
 
-    this.ignoreWrites = true;
-    const encoder = new TextEncoder();
+    this.ignoreGuestWrites = true;
     let count = 0;
 
     try {
-      for (const root of SYNC_ROOTS) {
-        const nodes = this.vfs.walk(root);
-        for (const node of nodes) {
-          if (node.type === 'directory') {
-            ensureGuestDir(emu, node.path);
-            continue;
-          }
-          const content = node.content ?? '';
-          if (content.startsWith('data:image/')) continue;
-          const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
-          ensureGuestDir(emu, parentDir);
+      ensureGuestDir(emu, HOME_ROOT);
+      for (const sub of HOME_SUBDIRS) {
+        ensureGuestDir(emu, `${HOME_ROOT}/${sub}`);
+      }
+
+      const nodes = this.vfs.walk(HOME_ROOT);
+      const validFiles = new Set<string>();
+      const validDirs = new Set<string>();
+
+      for (const node of nodes) {
+        if (node.type === 'directory') {
+          ensureGuestDir(emu, node.path);
+          validDirs.add(node.path);
+          continue;
+        }
+        const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
+        ensureGuestDir(emu, parentDir);
+        const bytes = encodeVfsContentToBytes(node.content ?? '');
+        try {
+          await emu.create_file(node.path, bytes);
+          validFiles.add(node.path);
+          count += 1;
+        } catch {
+          // Skip files if parent creation failed
+        }
+      }
+
+      // Remove stale files that were deleted in AKOS before a manual sync
+      const currentTree = collectGuestTree(fs9p, HOME_ROOT);
+      for (const guestFile of currentTree.files.keys()) {
+        if (!validFiles.has(guestFile)) {
           try {
-            await emu.create_file(node.path, encoder.encode(content));
-            this.syncedPaths.add(node.path);
-            count += 1;
+            fs9p.DeleteNode(guestFile);
           } catch {
-            // Skip files if parent 9p creation isn't supported yet
+            // Ignore unlink failure
           }
         }
       }
-      this.setState({ syncedFileCount: count });
+      for (const guestDir of [...currentTree.dirs].sort((a, b) => b.length - a.length)) {
+        if (guestDir === HOME_ROOT) continue;
+        if (!validDirs.has(guestDir)) {
+          try {
+            fs9p.DeleteNode(guestDir);
+          } catch {
+            // Ignore rmdir failure
+          }
+        }
+      }
+
+      const finalTree = collectGuestTree(fs9p, HOME_ROOT);
+      this.knownGuestFiles = finalTree.files;
+      this.knownGuestDirs = finalTree.dirs;
+      this.setState({ syncedFileCount: count, lastSyncAt: Date.now() });
+
       if (!silent) {
         this.onNotify(
-          'Synced to Linux 9P',
-          `Pushed ${count} files to host9p (/mnt/home/user/...).`,
+          'Synced /home/user to Linux',
+          `Pushed ${count} files (including Pictures & Downloads) to /mnt/home/user.`,
           'success',
         );
       }
     } finally {
-      this.ignoreWrites = false;
+      this.ignoreGuestWrites = false;
     }
     return count;
   }
 
   async pullGuestToVfs(): Promise<number> {
+    return this.reconcileGuestToVfs(false);
+  }
+
+  private async reconcileGuestToVfs(silent: boolean): Promise<number> {
     const emu = this.emulator;
-    if (!emu) return 0;
+    const fs9p = emu ? getFs9p(emu) : null;
+    if (!emu || !fs9p || this.ignoreGuestWrites || this.reconciling) return 0;
 
-    const decoder = new TextDecoder();
-    let count = 0;
+    this.reconciling = true;
+    this.ignoreVfsEvents = true;
+    let changed = 0;
 
-    for (const guestPath of this.syncedPaths) {
-      if (!guestPath.startsWith('/home/user/')) continue;
-      try {
-        const data = await emu.read_file(guestPath);
-        const text = decoder.decode(data);
-        const existing = this.vfs.stat(guestPath);
-        if (!existing || existing.content !== text) {
-          await this.vfs.writeFile(guestPath, text);
-          count += 1;
+    try {
+      const nextTree = collectGuestTree(fs9p, HOME_ROOT);
+      if (!nextTree.dirs.has(HOME_ROOT)) return 0;
+
+      // 1. Create new directories made in Linux
+      for (const dir of [...nextTree.dirs].sort((a, b) => a.length - b.length)) {
+        if (dir === HOME_ROOT) continue;
+        if (!this.vfs.exists(dir)) {
+          await this.vfs.mkdir(dir, true);
+          changed += 1;
         }
-      } catch {
-        // Ignore deleted or unreadable files
       }
+
+      // 2. Pull newly created or modified files from Linux into AKOS VFS
+      for (const [path, sig] of nextTree.files.entries()) {
+        const prevSig = this.knownGuestFiles.get(path);
+        if (prevSig === sig) continue;
+        try {
+          const bytes = await emu.read_file(path);
+          const decoded = decodeGuestBytesToVfs(path, bytes);
+          const existing = this.vfs.stat(path);
+          if (!existing || existing.content !== decoded.content) {
+            await this.vfs.writeFile(path, decoded.content, { mimeType: decoded.mimeType });
+            changed += 1;
+          }
+        } catch {
+          // Ignore transient read errors while Linux is mid-write
+        }
+      }
+
+      // 3. Remove files deleted in Linux
+      for (const oldFile of this.knownGuestFiles.keys()) {
+        if (!nextTree.files.has(oldFile) && this.vfs.exists(oldFile)) {
+          try {
+            await this.vfs.delete(oldFile, false);
+            changed += 1;
+          } catch {
+            // Ignore delete error
+          }
+        }
+      }
+
+      // 4. Remove directories deleted in Linux (deepest first)
+      for (const oldDir of [...this.knownGuestDirs].sort((a, b) => b.length - a.length)) {
+        if (oldDir === HOME_ROOT) continue;
+        if (!nextTree.dirs.has(oldDir) && this.vfs.exists(oldDir)) {
+          try {
+            await this.vfs.delete(oldDir, true);
+            changed += 1;
+          } catch {
+            // Ignore delete error
+          }
+        }
+      }
+
+      this.knownGuestFiles = nextTree.files;
+      this.knownGuestDirs = nextTree.dirs;
+
+      if (changed > 0 || !silent) {
+        this.setState({
+          syncedFileCount: nextTree.files.size,
+          lastSyncAt: Date.now(),
+        });
+      }
+
+      if (!silent) {
+        this.onNotify(
+          changed > 0 ? 'Pulled from Linux' : 'Everything up to date',
+          changed > 0
+            ? `Synced ${changed} change${changed === 1 ? '' : 's'} into AKOS VFS.`
+            : 'AKOS VFS and /mnt/home/user are already in sync.',
+          changed > 0 ? 'success' : 'info',
+        );
+      }
+    } finally {
+      this.ignoreVfsEvents = false;
+      this.reconciling = false;
     }
 
-    this.onNotify(
-      count > 0 ? 'Pulled from Linux' : 'Everything up to date',
-      count > 0
-        ? `Updated ${count} file${count === 1 ? '' : 's'} in AKOS VFS.`
-        : 'No changed files detected in synced 9P paths.',
-      count > 0 ? 'success' : 'info',
-    );
-    return count;
+    return changed;
   }
 
   isRunning(): boolean {

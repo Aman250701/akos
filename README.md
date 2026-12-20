@@ -48,7 +48,7 @@ npm run build
 
 ## Real Linux Subsystem (`v86` + Buildroot Linux 6.8)
 
-AKOS boots a real x86 Linux 6.8 kernel inside the **Terminal → Linux VM (v86)** tab via `v86` (lazy-loaded x86-to-WASM JIT) and `@xterm/xterm`, with a `9p` host share auto-mounted at `/mnt` bridging `/home/user/Desktop` and `/home/user/Documents` (`/mnt/home/user/...` inside Linux).
+AKOS boots a real x86 Linux 6.8 kernel inside the **Terminal → Linux VM (v86)** tab via `v86` (lazy-loaded x86-to-WASM JIT) and `@xterm/xterm`, with **live two-way 9P sync** across all of `/home/user` (`Desktop`, `Documents`, `Downloads`, and binary-decoded `Pictures`), auto-linked under `~/` and entered on boot at `/mnt/home/user`.
 
 Fetch/copy the local runtime binaries (`public/vm/`, gitignored):
 
