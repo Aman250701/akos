@@ -469,6 +469,106 @@
   border-radius: 14px;
 }
 
+.folder-graphic {
+  display: block;
+  filter: drop-shadow(0 6px 14px rgba(2, 132, 199, 0.34));
+  transition: transform 140ms ease, filter 140ms ease;
+}
+
+.desktop-icon:hover .folder-graphic,
+.explorer-tile:hover .folder-graphic {
+  transform: translateY(-1px);
+  filter: drop-shadow(0 8px 18px rgba(56, 189, 248, 0.44));
+}
+
+.trash-tile {
+  position: relative;
+  background: linear-gradient(145deg, #475569 0%, #1e293b 100%);
+  color: #cbd5e1;
+}
+
+.trash-tile--full {
+  background: linear-gradient(145deg, #0ea5e9 0%, #1e3a5f 100%);
+  color: #f0f9ff;
+}
+
+.trash-tile__badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--danger);
+  color: #fff;
+  font-size: 10px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+/* ── Reusable Prompt Modal (New Folder) ──────────────────── */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 8000;
+  background: rgba(5, 8, 16, 0.48);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.akos-modal {
+  width: min(360px, calc(100vw - 32px));
+  padding: 18px;
+  border-radius: 16px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-float);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.akos-modal__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.akos-modal__head h3 {
+  margin: 0;
+  font-size: 15px;
+}
+
+.akos-modal__head p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+
+.akos-modal__input {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 9px;
+  border: 1px solid var(--accent);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-size: 13px;
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.akos-modal__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .vfs-icon--dir {
   color: #38bdf8;
   fill: rgba(56, 189, 248, 0.18);
@@ -689,30 +789,45 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 10px;
+  bottom: 12px;
   z-index: 4100;
   display: flex;
   justify-content: center;
   pointer-events: none;
+  padding: 0 10px;
 }
 
 .dock {
   pointer-events: auto;
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: var(--dock-gap);
-  padding: 7px 10px;
-  border-radius: 20px;
-  background: var(--surface-shell);
-  backdrop-filter: blur(var(--blur-strength)) saturate(1.4);
-  box-shadow: var(--shadow-float);
+  padding: 8px 12px 10px;
+  border-radius: 22px;
+  background: linear-gradient(180deg, rgba(30, 41, 59, 0.52) 0%, rgba(15, 23, 42, 0.68) 100%);
+  backdrop-filter: blur(28px) saturate(1.55);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.2),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.25),
+    0 20px 48px rgba(0, 0, 0, 0.5);
+  max-width: calc(100vw - 20px);
+}
+
+:root[data-theme='light'] .dock {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(241, 245, 249, 0.82) 100%);
+  border: 1px solid rgba(15, 23, 42, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.9),
+    0 18px 42px rgba(15, 23, 42, 0.18);
 }
 
 .dock__divider {
   width: 1px;
-  height: 28px;
-  background: var(--border-strong);
-  margin: 0 2px;
+  height: 30px;
+  align-self: center;
+  background: linear-gradient(180deg, transparent, var(--border-strong), transparent);
+  margin: 0 3px;
 }
 
 .dock__item {
@@ -723,15 +838,59 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  transform-origin: center bottom;
+  transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.dock__item .app-icon--md,
+.dock__launcher-tile {
+  transition: box-shadow 180ms ease, filter 180ms ease;
 }
 
 .dock__item:hover {
-  transform: translateY(-6px) scale(1.08);
+  transform: translateY(-9px) scale(1.16);
+  z-index: 4;
+}
+
+.dock__item:hover .app-icon--md,
+.dock__item:hover .dock__launcher-tile {
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    0 12px 24px rgba(0, 0, 0, 0.38);
+}
+
+/* Pure-CSS macOS-style neighboring wave lift */
+.dock__item:has(+ .dock__item:hover),
+.dock__item:hover + .dock__item {
+  transform: translateY(-4px) scale(1.06);
+  z-index: 2;
 }
 
 .dock__item:active {
-  transform: translateY(-2px) scale(1.02);
+  transform: translateY(-3px) scale(1.04);
+}
+
+.dock__tile-wrap {
+  position: relative;
+  display: inline-flex;
+}
+
+.dock__count {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #051320;
+  font-size: 9.5px;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 
 .dock__launcher-tile {
@@ -741,51 +900,59 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  background: linear-gradient(135deg, rgba(56, 189, 248, 0.25), rgba(99, 102, 241, 0.28));
-  border: 1px solid var(--border-strong);
-  color: var(--accent);
+  background: linear-gradient(145deg, #38bdf8 0%, #6366f1 100%);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 6px 16px rgba(56, 189, 248, 0.32);
+  color: #ffffff;
 }
 
 .dock__tooltip {
   position: absolute;
-  bottom: calc(100% + 12px);
-  padding: 4px 9px;
-  border-radius: 7px;
+  bottom: calc(100% + 14px);
+  padding: 4px 10px;
+  border-radius: 8px;
   background: var(--surface-elevated);
+  backdrop-filter: blur(16px);
   border: 1px solid var(--border-strong);
-  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.34);
   font-size: 11px;
-  font-weight: 500;
+  font-weight: 600;
   color: var(--text-primary);
   white-space: nowrap;
   opacity: 0;
-  transform: translateY(4px);
+  transform: translateY(5px) scale(0.96);
   pointer-events: none;
-  transition: opacity 120ms ease, transform 120ms ease;
+  transition: opacity 130ms ease, transform 130ms ease;
 }
 
 .dock__item:hover .dock__tooltip {
   opacity: 1;
-  transform: translateY(0);
+  transform: translateY(0) scale(1);
 }
 
 .dock__dot {
   position: absolute;
-  bottom: -5px;
-  width: 5px;
+  bottom: -6px;
+  width: 4px;
   height: 4px;
   border-radius: 999px;
   background: transparent;
-  transition: width 160ms ease, background 160ms ease;
+  transition: width 180ms ease, background 180ms ease, box-shadow 180ms ease;
 }
 
 .dock__item--running .dock__dot {
-  background: var(--text-muted);
+  background: rgba(241, 245, 249, 0.65);
+}
+
+:root[data-theme='light'] .dock__item--running .dock__dot {
+  background: rgba(15, 23, 42, 0.45);
 }
 
 .dock__item--active .dock__dot {
-  width: 14px;
+  width: 16px;
   background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
 }
 
 /* ── Spotlight Launcher ──────────────────────────────────── */

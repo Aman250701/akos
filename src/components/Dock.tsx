@@ -169,7 +169,10 @@ export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
               title={`${manifest.name} (Right-click or drag to Desktop for shortcut)`}
               aria-label={manifest.name}
             >
-              <AppIcon appId={manifest.id} size="md" />
+              <span className="dock__tile-wrap">
+                <AppIcon appId={manifest.id} size="md" />
+                {appWins.length > 1 && <span className="dock__count">{appWins.length}</span>}
+              </span>
               <span className="dock__tooltip">{manifest.name}</span>
               <span className="dock__dot" />
             </button>

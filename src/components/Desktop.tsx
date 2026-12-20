@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Trash2 } from 'lucide-react';
 import { APP_MAP } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import { WALLPAPERS } from '../kernel/theme';
@@ -12,7 +11,7 @@ import type {
   WallpaperId,
 } from '../kernel/types';
 import { TRASH_DIR, downloadVfsNodeToHost, importHostFilesToVfs, joinPath } from '../kernel/vfs';
-import { AppIcon, FileTypeIcon } from './AppIcon';
+import { AppIcon, FileTypeIcon, FolderGraphic, TrashIconTile } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
 
 interface DesktopProps {
@@ -77,6 +76,9 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   const [dragGhost, setDragGhost] = useState<DragGhostState | null>(null);
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
+    null,
+  );
+  const [newFolderModal, setNewFolderModal] = useState<{ defaultName: string; value: string } | null>(
     null,
   );
   const [dragOver, setDragOver] = useState(false);
@@ -187,6 +189,41 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     }
   };
 
+  const trashCount = useMemo(() => {
+    void vfsVersion;
+    try {
+      if (!kernel.vfs.exists(TRASH_DIR)) return 0;
+      return kernel.vfs.readdir(TRASH_DIR).filter((n) => n.name !== '.manifest.json').length;
+    } catch {
+      return 0;
+    }
+  }, [vfsVersion]);
+
+  const openNewFolderPrompt = () => {
+    let idx = 1;
+    let candidate = 'New Folder';
+    while (kernel.vfs.exists(joinPath('/home/user/Desktop', candidate))) {
+      idx += 1;
+      candidate = `New Folder ${idx}`;
+    }
+    setNewFolderModal({ defaultName: candidate, value: candidate });
+  };
+
+  const confirmNewFolder = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newFolderModal) return;
+    const raw = newFolderModal.value.trim() || newFolderModal.defaultName;
+    const safeName = raw.replace(/[\\/]/g, '-');
+    setNewFolderModal(null);
+    let target = joinPath('/home/user/Desktop', safeName);
+    let idx = 2;
+    while (kernel.vfs.exists(target)) {
+      target = joinPath('/home/user/Desktop', `${safeName} ${idx++}`);
+    }
+    await kernel.vfs.mkdir(target, true);
+    kernel.notify('Folder created', `Created ${target}`, 'success', 'explorer');
+  };
+
   const openDesktopMenu = (e: React.MouseEvent) => {
     e.preventDefault();
     const wallpaperOrder = Object.keys(WALLPAPERS) as WallpaperId[];
@@ -207,11 +244,8 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       },
       {
         id: 'new-folder',
-        label: 'New Folder',
-        onSelect: () => {
-          const name = `Folder-${Math.floor(Math.random() * 900 + 100)}`;
-          void kernel.vfs.mkdir(joinPath('/home/user/Desktop', name), true);
-        },
+        label: 'New Folder…',
+        onSelect: openNewFolderPrompt,
       },
       ...(kernel.getSnapshot().clipboard?.paths.length
         ? [
@@ -635,12 +669,11 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
               >
                 <span className="desktop-icon__glyph">
                   {item.kind === 'app' && item.appId && <AppIcon appId={item.appId} size="lg" />}
-                  {item.kind === 'trash' && (
-                    <span className="desktop-file-tile">
-                      <Trash2 size={24} className="muted" />
-                    </span>
+                  {item.kind === 'trash' && <TrashIconTile itemCount={trashCount} />}
+                  {item.kind === 'file' && item.node && item.node.type === 'directory' && (
+                    <FolderGraphic size={48} />
                   )}
-                  {item.kind === 'file' && item.node && (
+                  {item.kind === 'file' && item.node && item.node.type === 'file' && (
                     <span className="desktop-file-tile">
                       <FileTypeIcon node={item.node} size={26} />
                     </span>
@@ -663,16 +696,17 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
               {dragGhost.item.kind === 'app' && dragGhost.item.appId && (
                 <AppIcon appId={dragGhost.item.appId} size="lg" />
               )}
-              {dragGhost.item.kind === 'trash' && (
-                <span className="desktop-file-tile">
-                  <Trash2 size={24} className="muted" />
-                </span>
-              )}
-              {dragGhost.item.kind === 'file' && dragGhost.item.node && (
-                <span className="desktop-file-tile">
-                  <FileTypeIcon node={dragGhost.item.node} size={26} />
-                </span>
-              )}
+              {dragGhost.item.kind === 'trash' && <TrashIconTile itemCount={trashCount} />}
+              {dragGhost.item.kind === 'file' &&
+                dragGhost.item.node &&
+                dragGhost.item.node.type === 'directory' && <FolderGraphic size={48} />}
+              {dragGhost.item.kind === 'file' &&
+                dragGhost.item.node &&
+                dragGhost.item.node.type === 'file' && (
+                  <span className="desktop-file-tile">
+                    <FileTypeIcon node={dragGhost.item.node} size={26} />
+                  </span>
+                )}
             </span>
             <span className="desktop-icon__label">
               {dragGhost.count > 1 ? `${dragGhost.count} items` : dragGhost.item.label}
@@ -696,6 +730,52 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       {dragOver && (
         <div className="desktop-drop-banner">Drop files to save into /home/user/Desktop</div>
       )}
+
+      {newFolderModal &&
+        createPortal(
+          <div className="modal-backdrop" onPointerDown={() => setNewFolderModal(null)}>
+            <form
+              className="akos-modal"
+              onPointerDown={(e) => e.stopPropagation()}
+              onSubmit={(e) => void confirmNewFolder(e)}
+            >
+              <div className="akos-modal__head">
+                <FolderGraphic size={34} />
+                <div>
+                  <h3>New Folder</h3>
+                  <p>Create a folder on /home/user/Desktop</p>
+                </div>
+              </div>
+              <input
+                type="text"
+                className="akos-modal__input"
+                value={newFolderModal.value}
+                onChange={(e) =>
+                  setNewFolderModal((prev) => (prev ? { ...prev, value: e.target.value } : null))
+                }
+                onFocus={(e) => e.currentTarget.select()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setNewFolderModal(null);
+                }}
+                autoFocus
+                placeholder={newFolderModal.defaultName}
+              />
+              <div className="akos-modal__actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => setNewFolderModal(null)}
+                >
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn--primary">
+                  Create Folder
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
 
       {menu && (
         <ContextMenu

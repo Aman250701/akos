@@ -693,7 +693,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                     }}
                     onContextMenu={(e) => openNodeMenu(e, node)}
                   >
-                    <FileTypeIcon node={node} size={34} />
+                    <FileTypeIcon node={node} size={node.type === 'directory' ? 44 : 34} />
                     {isRenaming ? (
                       <input
                         className="rename-input"
