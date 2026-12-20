@@ -1,5 +1,12 @@
-import { execFileSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readSync,
+  writeFileSync,
+} from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -7,6 +14,109 @@ const root = join(dirname(fileURLToPath(import.meta.url)), '..');
 const outDir = join(root, 'public', 'vm');
 
 mkdirSync(outDir, { recursive: true });
+
+// Pure-JS ISO 9660 + Rock Ridge extractor (works identically on Linux/macOS/Windows without bsdtar)
+function extractFromIso(isoPath, targetPaths) {
+  const SECTOR = 2048;
+  const fd = openSync(isoPath, 'r');
+
+  const readRange = (offset, length) => {
+    const buf = Buffer.alloc(length);
+    readSync(fd, buf, 0, length, offset);
+    return buf;
+  };
+
+  const parseDir = (lba, dataLen) => {
+    const buf = readRange(lba * SECTOR, dataLen);
+    const entries = [];
+    let pos = 0;
+
+    while (pos < buf.length) {
+      const recLen = buf[pos];
+      if (recLen === 0) {
+        const nextSector = (Math.floor(pos / SECTOR) + 1) * SECTOR;
+        if (nextSector <= pos) break;
+        pos = nextSector;
+        continue;
+      }
+      const entryLba = buf.readUInt32LE(pos + 2);
+      const entryLen = buf.readUInt32LE(pos + 10);
+      const flags = buf[pos + 25];
+      const nameLen = buf[pos + 32];
+      const rawName = buf.toString('latin1', pos + 33, pos + 33 + nameLen);
+
+      // Parse Rock Ridge NM records in the System Use Area for exact filenames
+      let name = rawName.replace(/;1$/, '');
+      let suPos = pos + 33 + nameLen + ((nameLen + 1) % 2);
+      let rrName = '';
+      while (suPos + 4 <= pos + recLen) {
+        const sig = buf.toString('latin1', suPos, suPos + 2);
+        const suLen = buf[suPos + 2];
+        if (suLen < 4 || suPos + suLen > pos + recLen) break;
+        if (sig === 'NM' && suLen >= 5) {
+          rrName += buf.toString('latin1', suPos + 5, suPos + suLen);
+        } else if (sig === 'ST') {
+          break;
+        }
+        suPos += suLen;
+      }
+      if (rrName) name = rrName;
+
+      if (rawName !== '\x00' && rawName !== '\x01') {
+        entries.push({
+          name,
+          isDir: (flags & 2) !== 0,
+          lba: entryLba,
+          size: entryLen,
+        });
+      }
+      pos += recLen;
+    }
+    return entries;
+  };
+
+  try {
+    const pvd = readRange(16 * SECTOR, SECTOR);
+    if (pvd[0] !== 1 || pvd.toString('latin1', 1, 6) !== 'CD001') {
+      throw new Error('Invalid ISO 9660 primary volume descriptor');
+    }
+    const rootLba = pvd.readUInt32LE(156 + 2);
+    const rootLen = pvd.readUInt32LE(156 + 10);
+
+    for (const { isoEntry, outPath } of targetPaths) {
+      const parts = isoEntry.split('/').filter(Boolean);
+      let curLba = rootLba;
+      let curLen = rootLen;
+      let found = null;
+
+      for (let i = 0; i < parts.length; i++) {
+        const entries = parseDir(curLba, curLen);
+        const target = parts[i].toLowerCase();
+        const match = entries.find((e) => e.name.toLowerCase() === target);
+        if (!match) {
+          throw new Error(`Entry not found in ISO: ${isoEntry}`);
+        }
+        if (i === parts.length - 1) {
+          found = match;
+        } else if (match.isDir) {
+          curLba = match.lba;
+          curLen = match.size;
+        } else {
+          throw new Error(`Expected directory at ${parts[i]} in ${isoEntry}`);
+        }
+      }
+
+      if (!found || found.isDir) {
+        throw new Error(`Invalid file target in ISO: ${isoEntry}`);
+      }
+      const fileBuf = readRange(found.lba * SECTOR, found.size);
+      writeFileSync(outPath, fileBuf);
+      console.log(`Extracted ${isoEntry} -> ${outPath} (${(fileBuf.byteLength / (1024 * 1024)).toFixed(2)} MB)`);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
 
 // 1. Copy v86.wasm directly from the installed v86 npm package
 const wasmSrc = join(root, 'node_modules', 'v86', 'build', 'v86.wasm');
@@ -53,22 +163,17 @@ for (const asset of assets) {
   console.log(`Saved ${asset.name} (${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB)`);
 }
 
-// 3. Extract Alpine kernel + initrd for direct serial boot (skips isolinux VGA menu)
+// 3. Extract Alpine kernel + initrd using pure-JS ISO 9660 reader (skips isolinux VGA menu)
 const isoPath = join(outDir, 'alpine-virt-3.25.1-x86.iso');
 const kernelDst = join(outDir, 'alpine-vmlinuz-virt');
 const initrdDst = join(outDir, 'alpine-initramfs-virt');
 
-if (!existsSync(kernelDst) || !existsSync(initrdDst)) {
-  const tmpDir = join(outDir, 'tmp_extract');
-  rmSync(tmpDir, { recursive: true, force: true });
-  mkdirSync(tmpDir, { recursive: true });
-  execFileSync('tar', ['-xf', isoPath, '-C', tmpDir, 'boot/vmlinuz-virt', 'boot/initramfs-virt'], {
-    stdio: 'inherit',
-  });
-  renameSync(join(tmpDir, 'boot', 'vmlinuz-virt'), kernelDst);
-  renameSync(join(tmpDir, 'boot', 'initramfs-virt'), initrdDst);
-  rmSync(tmpDir, { recursive: true, force: true });
-  console.log('Extracted alpine-vmlinuz-virt and alpine-initramfs-virt');
+const missing = [];
+if (!existsSync(kernelDst)) missing.push({ isoEntry: 'boot/vmlinuz-virt', outPath: kernelDst });
+if (!existsSync(initrdDst)) missing.push({ isoEntry: 'boot/initramfs-virt', outPath: initrdDst });
+
+if (missing.length > 0) {
+  extractFromIso(isoPath, missing);
 } else {
   console.log('Already present: alpine-vmlinuz-virt, alpine-initramfs-virt');
 }
