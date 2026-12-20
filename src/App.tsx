@@ -1,11 +1,6 @@
-import { useEffect, useState } from 'react';
-import { AppStore } from './apps/AppStore';
+import { Suspense, lazy, useEffect, useState } from 'react';
 import { Calculator } from './apps/Calculator';
-import { Editor } from './apps/Editor';
 import { Explorer } from './apps/Explorer';
-import { Gallery } from './apps/Gallery';
-import { Paint } from './apps/Paint';
-import { Playground } from './apps/Playground';
 import { Settings } from './apps/Settings';
 import { TaskManager } from './apps/TaskManager';
 import { Terminal } from './apps/Terminal';
@@ -15,13 +10,31 @@ import { Desktop } from './components/Desktop';
 import { Dock } from './components/Dock';
 import { Launcher } from './components/Launcher';
 import { Notifications } from './components/Notifications';
-import { PluginFrame } from './components/PluginFrame';
 import { TopBar } from './components/TopBar';
 import { WindowFrame } from './components/WindowFrame';
 import { WindowSwitcher } from './components/WindowSwitcher';
 import { useKernelBoot, useKernelState } from './kernel/hooks';
 import { kernel } from './kernel/kernel';
 import type { SnapZone, WindowState } from './kernel/types';
+
+// Lazy-load heavy modules (CodeMirror 6, media viewer, canvas studio, plugin SDK)
+const Editor = lazy(() => import('./apps/Editor').then((m) => ({ default: m.Editor })));
+const Playground = lazy(() => import('./apps/Playground').then((m) => ({ default: m.Playground })));
+const Gallery = lazy(() => import('./apps/Gallery').then((m) => ({ default: m.Gallery })));
+const Paint = lazy(() => import('./apps/Paint').then((m) => ({ default: m.Paint })));
+const AppStore = lazy(() => import('./apps/AppStore').then((m) => ({ default: m.AppStore })));
+const PluginFrame = lazy(() =>
+  import('./components/PluginFrame').then((m) => ({ default: m.PluginFrame })),
+);
+
+function AppFallback() {
+  return (
+    <div className="app-loading" role="status">
+      <span className="app-loading__dot" />
+      <span>Loading app…</span>
+    </div>
+  );
+}
 
 function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot>) {
   switch (win.appId) {
@@ -30,22 +43,43 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
     case 'terminal':
       return <Terminal win={win} />;
     case 'editor':
-      return <Editor win={win} vfsVersion={state.vfsVersion} />;
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <Editor win={win} vfsVersion={state.vfsVersion} />
+        </Suspense>
+      );
     case 'playground':
-      return <Playground win={win} vfsVersion={state.vfsVersion} />;
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <Playground win={win} vfsVersion={state.vfsVersion} />
+        </Suspense>
+      );
     case 'paint':
-      return <Paint win={win} />;
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <Paint win={win} />
+        </Suspense>
+      );
     case 'gallery':
-      return <Gallery win={win} vfsVersion={state.vfsVersion} />;
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <Gallery win={win} vfsVersion={state.vfsVersion} />
+        </Suspense>
+      );
     case 'calculator':
       return <Calculator />;
     case 'tasks':
       return <TaskManager procVersion={state.procVersion} vfsVersion={state.vfsVersion} />;
     case 'store':
-      if (win.launchArgs?.pluginId) {
-        return <PluginFrame win={win} pluginId={win.launchArgs.pluginId} />;
-      }
-      return <AppStore vfsVersion={state.vfsVersion} />;
+      return (
+        <Suspense fallback={<AppFallback />}>
+          {win.launchArgs?.pluginId ? (
+            <PluginFrame win={win} pluginId={win.launchArgs.pluginId} />
+          ) : (
+            <AppStore vfsVersion={state.vfsVersion} />
+          )}
+        </Suspense>
+      );
     case 'settings':
       return (
         <Settings

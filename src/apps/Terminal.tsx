@@ -1,9 +1,12 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Cpu, Terminal as TerminalIcon } from 'lucide-react';
-import { LinuxConsole } from '../components/LinuxConsole';
 import { kernel } from '../kernel/kernel';
 import { runShellCommand, tabComplete, type ShellOutputLine } from '../kernel/shell';
 import type { WindowState } from '../kernel/types';
+
+const LinuxConsole = lazy(() =>
+  import('../components/LinuxConsole').then((m) => ({ default: m.LinuxConsole })),
+);
 
 interface TerminalProps {
   win: WindowState;
@@ -244,7 +247,16 @@ export function Terminal({ win }: TerminalProps) {
           <div ref={endRef} />
         </div>
       ) : (
-        <LinuxConsole />
+        <Suspense
+          fallback={
+            <div className="app-loading app-loading--dark" role="status">
+              <span className="app-loading__dot" />
+              <span>Loading Linux console…</span>
+            </div>
+          }
+        >
+          <LinuxConsole />
+        </Suspense>
       )}
     </div>
   );
