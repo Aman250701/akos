@@ -67,6 +67,19 @@ export const APP_MANIFESTS: AppManifest[] = [
     accentGradient: 'linear-gradient(135deg, #f472b6 0%, #a855f7 100%)',
   },
   {
+    id: 'gallery',
+    name: 'Gallery & Media',
+    shortName: 'Media',
+    description: 'Browse images in /home/user/Pictures and play imported audio or video files.',
+    category: 'creative',
+    defaultSize: { width: 840, height: 540 },
+    minSize: { width: 540, height: 380 },
+    singleton: false,
+    pinnedToDock: true,
+    desktopIcon: false,
+    accentGradient: 'linear-gradient(135deg, #fb7185 0%, #f59e0b 100%)',
+  },
+  {
     id: 'calculator',
     name: 'Calculator',
     shortName: 'Calc',
@@ -117,17 +130,18 @@ export function getAppManifest(id: AppId): AppManifest {
 
 export function resolveAppForFile(path: string): AppId {
   const lower = path.toLowerCase();
-  if (
-    lower.endsWith('.png') ||
-    lower.endsWith('.jpg') ||
-    lower.endsWith('.jpeg') ||
-    lower.endsWith('.webp') ||
-    lower.endsWith('.gif') ||
-    lower.endsWith('.svg')
-  ) {
-    return 'paint';
+  if (isImageFile(lower) || isAudioFile(lower) || isVideoFile(lower)) {
+    return 'gallery';
   }
   return 'editor';
+}
+
+export function isAudioFile(path: string): boolean {
+  return /\.(mp3|wav|ogg|m4a|flac)$/i.test(path);
+}
+
+export function isVideoFile(path: string): boolean {
+  return /\.(mp4|webm|mov)$/i.test(path);
 }
 
 export function isImageFile(path: string): boolean {

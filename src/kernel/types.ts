@@ -4,6 +4,7 @@ export type AppId =
   | 'editor'
   | 'playground'
   | 'paint'
+  | 'gallery'
   | 'calculator'
   | 'tasks'
   | 'settings';

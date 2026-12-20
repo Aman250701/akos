@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Calculator } from './apps/Calculator';
 import { Editor } from './apps/Editor';
 import { Explorer } from './apps/Explorer';
+import { Gallery } from './apps/Gallery';
 import { Paint } from './apps/Paint';
 import { Playground } from './apps/Playground';
 import { Settings } from './apps/Settings';
@@ -32,6 +33,8 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
       return <Playground win={win} vfsVersion={state.vfsVersion} />;
     case 'paint':
       return <Paint win={win} />;
+    case 'gallery':
+      return <Gallery win={win} vfsVersion={state.vfsVersion} />;
     case 'calculator':
       return <Calculator />;
     case 'tasks':
