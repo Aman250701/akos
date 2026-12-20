@@ -1500,3 +1500,70 @@
 }
 .cc-note__time { font-size: 10px; color: var(--text-muted); font-weight: 400; white-space: nowrap; }
 .cc-note__text { font-size: 11px; color: var(--text-muted); margin-top: 2px; word-break: break-word; }
+
+/* ── Mobile & Tablet Responsive Shell (< 768px) ──────────── */
+@media (max-width: 767px) {
+  .top-bar__desktop-only,
+  .top-bar__search span,
+  .top-bar__search kbd,
+  .top-bar__date {
+    display: none;
+  }
+
+  .top-bar__search {
+    min-width: 0;
+    width: 30px;
+    padding: 0;
+    justify-content: center;
+  }
+
+  .window {
+    left: 0 !important;
+    top: 34px !important;
+    width: 100vw !important;
+    height: calc(100vh - 34px - 70px) !important;
+    border-radius: 0 !important;
+  }
+
+  .window__resize,
+  .win-btn--max {
+    display: none;
+  }
+
+  .dock-wrap {
+    bottom: 8px;
+    padding: 0 8px;
+  }
+
+  .dock {
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+    padding: 6px 8px 8px;
+    gap: 6px;
+    border-radius: 18px;
+    --dock-icon-size: 36px;
+  }
+
+  .dock::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dock__item:hover {
+    transform: none;
+  }
+
+  .dock__item:has(+ .dock__item:hover),
+  .dock__item:hover + .dock__item {
+    transform: none;
+  }
+
+  .dock__tooltip {
+    display: none;
+  }
+
+  .control-center {
+    right: 6px;
+    width: calc(100vw - 12px);
+  }
+}

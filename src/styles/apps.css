@@ -1891,3 +1891,75 @@
 .apk-custom input:focus {
   border-color: var(--accent);
 }
+
+/* ── Mobile & Tablet App Layouts (< 768px) ───────────────── */
+@media (max-width: 767px) {
+  .explorer,
+  .settings {
+    flex-direction: column;
+  }
+
+  .explorer__sidebar,
+  .settings__nav {
+    width: 100%;
+    flex-direction: row;
+    overflow-x: auto;
+    scrollbar-width: none;
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+    padding: 6px 8px;
+    gap: 4px;
+  }
+
+  .explorer__sidebar-title {
+    display: none;
+  }
+
+  .explorer__place {
+    width: auto;
+    white-space: nowrap;
+    flex-shrink: 0;
+    padding: 6px 9px;
+  }
+
+  .explorer__search {
+    width: 92px;
+  }
+
+  .explorer__actions {
+    flex-wrap: wrap;
+  }
+
+  .pg-split {
+    grid-template-columns: 1fr;
+    grid-template-rows: 1fr 1fr;
+  }
+
+  .pg-editor-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .distro-grid,
+  .linux-grid,
+  .info-grid,
+  .store-create__row,
+  .wallpaper-grid,
+  .accent-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .wallpaper-grid,
+  .accent-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .settings__content {
+    padding: 14px;
+  }
+
+  .apk-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
