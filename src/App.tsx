@@ -3,6 +3,7 @@ import { Calculator } from './apps/Calculator';
 import { Editor } from './apps/Editor';
 import { Explorer } from './apps/Explorer';
 import { Paint } from './apps/Paint';
+import { Playground } from './apps/Playground';
 import { Settings } from './apps/Settings';
 import { TaskManager } from './apps/TaskManager';
 import { Terminal } from './apps/Terminal';
@@ -27,6 +28,8 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
       return <Terminal win={win} />;
     case 'editor':
       return <Editor win={win} vfsVersion={state.vfsVersion} />;
+    case 'playground':
+      return <Playground win={win} vfsVersion={state.vfsVersion} />;
     case 'paint':
       return <Paint win={win} />;
     case 'calculator':

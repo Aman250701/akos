@@ -1,6 +1,7 @@
 import {
   Activity,
   Calculator,
+  Code2,
   FileCode2,
   FileImage,
   FileJson,
@@ -24,6 +25,7 @@ const GLYPH_MAP: Record<AppId, typeof Folder> = {
   explorer: FolderOpen,
   terminal: Terminal,
   editor: FileText,
+  playground: Code2,
   paint: Palette,
   calculator: Calculator,
   tasks: Activity,

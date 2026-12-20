@@ -2,6 +2,7 @@ export type AppId =
   | 'explorer'
   | 'terminal'
   | 'editor'
+  | 'playground'
   | 'paint'
   | 'calculator'
   | 'tasks'
