@@ -4,6 +4,15 @@ import type { KernelEventMap, MountEntry, VfsNode, VfsNodeType } from './types';
 const DB_NAME = 'akos_vfs_v1';
 const DB_VERSION = 1;
 const STORE_NAME = 'nodes';
+export const TRASH_DIR = '/home/user/.trash';
+const TRASH_MANIFEST_PATH = '/home/user/.trash/.manifest.json';
+
+export interface TrashMetaEntry {
+  originalPath: string;
+  deletedAt: number;
+}
+
+export type TrashManifest = Record<string, TrashMetaEntry>;
 
 export interface VfsSnapshot {
   version: number;
@@ -372,6 +381,7 @@ export class VirtualFileSystem {
       '/home/user/Documents/projects',
       '/home/user/Downloads',
       '/home/user/Pictures',
+      TRASH_DIR,
       '/mnt',
       '/mnt/linux',
       '/sys',
@@ -810,6 +820,88 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     }
     await this.persistAll();
     this.bus.emit('vfs:change', { path: '/', op: 'reset' });
+  }
+
+  getTrashManifest(): TrashManifest {
+    try {
+      if (!this.exists(TRASH_MANIFEST_PATH)) return {};
+      const parsed = JSON.parse(this.readFile(TRASH_MANIFEST_PATH)) as TrashManifest;
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch {
+      return {};
+    }
+  }
+
+  private async saveTrashManifest(manifest: TrashManifest): Promise<void> {
+    await this.writeFile(TRASH_MANIFEST_PATH, JSON.stringify(manifest, null, 2) + '\n', {
+      silent: true,
+    });
+  }
+
+  async moveToTrash(path: string, cwd = '/'): Promise<VfsNode> {
+    const norm = normalizePath(path, cwd);
+    if (norm === '/' || norm === '/home' || norm === '/home/user' || norm === TRASH_DIR) {
+      throw new Error(`Cannot move protected path to Trash: ${norm}`);
+    }
+    if (norm.startsWith(`${TRASH_DIR}/`)) {
+      await this.delete(norm, true);
+      throw new Error('Permanently removed item from Trash.');
+    }
+    if (!this.exists(TRASH_DIR)) {
+      await this.mkdir(TRASH_DIR, true);
+    }
+    const name = basename(norm);
+    let trashName = name;
+    let counter = 1;
+    while (this.exists(joinPath(TRASH_DIR, trashName))) {
+      trashName = `${name}-${counter++}`;
+    }
+    const target = joinPath(TRASH_DIR, trashName);
+    const moved = await this.rename(norm, target);
+    const manifest = this.getTrashManifest();
+    manifest[trashName] = { originalPath: norm, deletedAt: Date.now() };
+    await this.saveTrashManifest(manifest);
+    return moved;
+  }
+
+  async restoreFromTrash(trashPath: string): Promise<VfsNode> {
+    const norm = normalizePath(trashPath);
+    if (!norm.startsWith(`${TRASH_DIR}/`)) {
+      throw new Error(`Not in Trash: ${norm}`);
+    }
+    const trashName = basename(norm);
+    const manifest = this.getTrashManifest();
+    const meta = manifest[trashName];
+    let dest = meta?.originalPath ?? joinPath('/home/user/Desktop', trashName);
+    if (this.exists(dest)) {
+      dest = joinPath(dirname(dest), `restored-${Date.now().toString().slice(-4)}-${basename(dest)}`);
+    }
+    await this.mkdir(dirname(dest), true);
+    const restored = await this.rename(norm, dest);
+    delete manifest[trashName];
+    await this.saveTrashManifest(manifest);
+    return restored;
+  }
+
+  async deleteFromTrash(trashPath: string): Promise<void> {
+    const norm = normalizePath(trashPath);
+    const trashName = basename(norm);
+    await this.delete(norm, true);
+    const manifest = this.getTrashManifest();
+    if (manifest[trashName]) {
+      delete manifest[trashName];
+      await this.saveTrashManifest(manifest);
+    }
+  }
+
+  async emptyTrash(): Promise<number> {
+    if (!this.exists(TRASH_DIR)) return 0;
+    const items = this.readdir(TRASH_DIR).filter((n) => n.path !== TRASH_MANIFEST_PATH);
+    for (const item of items) {
+      await this.delete(item.path, true);
+    }
+    await this.saveTrashManifest({});
+    return items.length;
   }
 
   async reset(): Promise<void> {

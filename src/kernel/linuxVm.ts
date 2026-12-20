@@ -201,6 +201,7 @@ function collectGuestTree(
     if (!inode) return;
     const kind = inode.mode & S_IFMT;
     if (kind === S_IFDIR) {
+      if (path.startsWith(`${HOME_ROOT}/.trash`)) return;
       dirs.add(path);
       let children: string[] = [];
       try {
@@ -548,7 +549,7 @@ export class LinuxVmManager {
         void this.syncVfsToGuest(true);
         return;
       }
-      if (path.startsWith(`${HOME_ROOT}/`)) {
+      if (path.startsWith(`${HOME_ROOT}/`) && !path.startsWith(`${HOME_ROOT}/.trash`)) {
         void this.pushPathToGuest(path, op === 'delete');
       }
     });
@@ -708,7 +709,9 @@ export class LinuxVmManager {
         ensureGuestDir(emu, `${HOME_ROOT}/${sub}`);
       }
 
-      const nodes = this.vfs.walk(HOME_ROOT);
+      const nodes = this.vfs
+        .walk(HOME_ROOT)
+        .filter((n) => !n.path.startsWith(`${HOME_ROOT}/.trash`));
       const validFiles = new Set<string>();
       const validDirs = new Set<string>();
 

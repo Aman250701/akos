@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { Trash2 } from 'lucide-react';
 import { APP_MANIFESTS } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import { WALLPAPERS } from '../kernel/theme';
@@ -9,7 +10,7 @@ import type {
   VfsNode,
   WallpaperId,
 } from '../kernel/types';
-import { downloadVfsNodeToHost, importHostFilesToVfs, joinPath } from '../kernel/vfs';
+import { TRASH_DIR, downloadVfsNodeToHost, importHostFilesToVfs, joinPath } from '../kernel/vfs';
 import { AppIcon, FileTypeIcon } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
 
@@ -23,7 +24,7 @@ interface DesktopProps {
 interface DesktopItem {
   id: string;
   label: string;
-  kind: 'app' | 'file';
+  kind: 'app' | 'file' | 'trash';
   appId?: AppId;
   node?: VfsNode;
 }
@@ -121,12 +122,19 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     } catch {
       fileItems = [];
     }
-    return [...appItems, ...fileItems];
+    const trashItem: DesktopItem = {
+      id: 'sys:trash',
+      label: 'Recycle Bin',
+      kind: 'trash',
+    };
+    return [...appItems, trashItem, ...fileItems];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [booted, vfsVersion, settings.showDesktopIcons]);
 
   const openItem = (item: DesktopItem) => {
-    if (item.kind === 'app' && item.appId) {
+    if (item.kind === 'trash') {
+      kernel.openApp('explorer', { cwd: TRASH_DIR });
+    } else if (item.kind === 'app' && item.appId) {
       kernel.openApp(item.appId);
     } else if (item.kind === 'file' && item.node) {
       kernel.openPath(item.node.path);
@@ -219,7 +227,23 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         onSelect: () => openItem(item),
       },
     ];
-    if (item.kind === 'file' && item.node) {
+    if (item.kind === 'trash') {
+      entries.push({
+        id: 'empty-trash',
+        label: 'Empty Recycle Bin',
+        danger: true,
+        dividerBefore: true,
+        onSelect: () => {
+          void kernel.vfs.emptyTrash().then((count) => {
+            kernel.notify(
+              'Recycle Bin emptied',
+              count > 0 ? `Removed ${count} item${count === 1 ? '' : 's'}.` : 'Already empty.',
+              'info',
+            );
+          });
+        },
+      });
+    } else if (item.kind === 'file' && item.node) {
       const target = item.node;
       if (target.type === 'file') {
         entries.push({
@@ -238,12 +262,12 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       });
       entries.push({
         id: 'delete',
-        label: 'Delete',
+        label: 'Move to Recycle Bin',
         danger: true,
         dividerBefore: true,
         onSelect: () => {
-          void kernel.vfs.delete(target.path, true).then(() => {
-            kernel.notify('Deleted', `Removed ${target.name}`, 'info');
+          void kernel.vfs.moveToTrash(target.path).then(() => {
+            kernel.notify('Moved to Recycle Bin', `${target.name} can be restored later.`, 'info');
           });
         },
       });
@@ -400,6 +424,11 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
               >
                 <span className="desktop-icon__glyph">
                   {item.kind === 'app' && item.appId && <AppIcon appId={item.appId} size="lg" />}
+                  {item.kind === 'trash' && (
+                    <span className="desktop-file-tile">
+                      <Trash2 size={24} className="muted" />
+                    </span>
+                  )}
                   {item.kind === 'file' && item.node && (
                     <span className="desktop-file-tile">
                       <FileTypeIcon node={item.node} size={26} />

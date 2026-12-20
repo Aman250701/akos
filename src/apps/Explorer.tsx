@@ -14,6 +14,7 @@ import {
   List,
   Monitor,
   RefreshCw,
+  RotateCcw,
   Search,
   Server,
   Trash2,
@@ -24,6 +25,7 @@ import { FileTypeIcon } from '../components/AppIcon';
 import { kernel } from '../kernel/kernel';
 import type { ContextMenuEntry, VfsNode, WindowState } from '../kernel/types';
 import {
+  TRASH_DIR,
   basename,
   dirname,
   downloadVfsNodeToHost,
@@ -45,6 +47,7 @@ const SIDEBAR_ITEMS = [
   { label: 'Home', path: '/home/user', icon: Home },
   { label: 'Root (/)', path: '/', icon: HardDrive },
   { label: 'Linux Mount', path: '/mnt/linux', icon: Server },
+  { label: 'Recycle Bin', path: TRASH_DIR, icon: Trash2 },
 ];
 
 export function Explorer({ win, vfsVersion }: ExplorerProps) {
@@ -63,10 +66,13 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const cwd = history[histIdx] ?? '/home/user';
+  const inTrash = cwd === TRASH_DIR || cwd.startsWith(`${TRASH_DIR}/`);
 
   const entries = useMemo<VfsNode[]>(() => {
     try {
-      const list = kernel.vfs.readdir(cwd);
+      const list = kernel.vfs
+        .readdir(cwd)
+        .filter((item) => !(cwd === TRASH_DIR && item.name === '.manifest.json'));
       const q = filter.trim().toLowerCase();
       return q ? list.filter((item) => item.name.toLowerCase().includes(q)) : list;
     } catch {
@@ -140,12 +146,50 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const deleteNode = async (node: VfsNode) => {
     try {
-      await kernel.vfs.delete(node.path, true);
+      if (inTrash) {
+        await kernel.vfs.deleteFromTrash(node.path);
+        kernel.notify('Deleted permanently', `Removed ${node.name}`, 'info', 'explorer');
+      } else if (node.path.startsWith('/home/user/') && node.path !== TRASH_DIR) {
+        await kernel.vfs.moveToTrash(node.path);
+        kernel.notify('Moved to Recycle Bin', `${node.name} can be restored from Recycle Bin.`, 'info', 'explorer');
+      } else {
+        await kernel.vfs.delete(node.path, true);
+        kernel.notify('Deleted', `Removed ${node.name}`, 'info', 'explorer');
+      }
       if (selectedPath === node.path) setSelectedPath(null);
-      kernel.notify('Deleted', `Removed ${node.name}`, 'info', 'explorer');
     } catch (err) {
       kernel.notify('Delete failed', err instanceof Error ? err.message : String(err), 'error');
     }
+  };
+
+  const restoreNode = async (node: VfsNode) => {
+    try {
+      const restored = await kernel.vfs.restoreFromTrash(node.path);
+      setSelectedPath(null);
+      kernel.notify('Restored', `Restored to ${restored.path}`, 'success', 'explorer');
+    } catch (err) {
+      kernel.notify('Restore failed', err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const emptyTrash = async () => {
+    const count = await kernel.vfs.emptyTrash();
+    setSelectedPath(null);
+    kernel.notify(
+      'Recycle Bin emptied',
+      count > 0 ? `Permanently removed ${count} item${count === 1 ? '' : 's'}.` : 'Already empty.',
+      'info',
+      'explorer',
+    );
+  };
+
+  const restoreAllTrash = async () => {
+    const list = kernel.vfs.readdir(TRASH_DIR).filter((n) => n.name !== '.manifest.json');
+    for (const item of list) {
+      await kernel.vfs.restoreFromTrash(item.path);
+    }
+    setSelectedPath(null);
+    kernel.notify('Restored all', `Restored ${list.length} item${list.length === 1 ? '' : 's'}.`, 'success', 'explorer');
   };
 
   const importFiles = async (fileList: FileList | File[]) => {
@@ -171,6 +215,23 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     e.preventDefault();
     e.stopPropagation();
     setSelectedPath(node.path);
+    if (inTrash) {
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        entries: [
+          { id: 'restore', label: 'Restore', onSelect: () => void restoreNode(node) },
+          {
+            id: 'del-perm',
+            label: 'Delete Permanently',
+            danger: true,
+            dividerBefore: true,
+            onSelect: () => void deleteNode(node),
+          },
+        ],
+      });
+      return;
+    }
     const items: ContextMenuEntry[] = [
       { id: 'open', label: 'Open', onSelect: () => openNode(node) },
       ...(node.type === 'file'
@@ -359,51 +420,96 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         </div>
 
         <div className="explorer__actions">
-          <button type="button" className="tool-btn" onClick={() => void createFolder()}>
-            <FolderPlus size={14} />
-            <span>Folder</span>
-          </button>
-          <button type="button" className="tool-btn" onClick={() => void createFile()}>
-            <FilePlus2 size={14} />
-            <span>File</span>
-          </button>
-          <button
-            type="button"
-            className="tool-btn"
-            onClick={() => fileInputRef.current?.click()}
-            title="Import files from your PC into AKOS"
-          >
-            <Upload size={14} />
-            <span>Import</span>
-          </button>
-          {selectedNode && selectedNode.type === 'file' && (
-            <button
-              type="button"
-              className="tool-btn"
-              onClick={() => {
-                downloadVfsNodeToHost(selectedNode);
-                kernel.notify(
-                  'Downloaded',
-                  `Saved ${selectedNode.name} to your computer.`,
-                  'success',
-                  'explorer',
-                );
-              }}
-              title="Download selected file to your PC"
-            >
-              <Download size={14} />
-              <span>Download</span>
-            </button>
-          )}
-          {selectedNode && (
-            <button
-              type="button"
-              className="tool-btn tool-btn--danger"
-              onClick={() => void deleteNode(selectedNode)}
-            >
-              <Trash2 size={14} />
-              <span>Delete</span>
-            </button>
+          {inTrash ? (
+            <>
+              <button
+                type="button"
+                className="tool-btn"
+                disabled={entries.length === 0}
+                onClick={() => void restoreAllTrash()}
+              >
+                <RotateCcw size={14} />
+                <span>Restore All</span>
+              </button>
+              <button
+                type="button"
+                className="tool-btn tool-btn--danger"
+                disabled={entries.length === 0}
+                onClick={() => void emptyTrash()}
+              >
+                <Trash2 size={14} />
+                <span>Empty Trash</span>
+              </button>
+              {selectedNode && (
+                <>
+                  <button
+                    type="button"
+                    className="tool-btn tool-btn--primary"
+                    onClick={() => void restoreNode(selectedNode)}
+                  >
+                    <RotateCcw size={14} />
+                    <span>Restore</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tool-btn tool-btn--danger"
+                    onClick={() => void deleteNode(selectedNode)}
+                  >
+                    <Trash2 size={14} />
+                    <span>Delete Forever</span>
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <>
+              <button type="button" className="tool-btn" onClick={() => void createFolder()}>
+                <FolderPlus size={14} />
+                <span>Folder</span>
+              </button>
+              <button type="button" className="tool-btn" onClick={() => void createFile()}>
+                <FilePlus2 size={14} />
+                <span>File</span>
+              </button>
+              <button
+                type="button"
+                className="tool-btn"
+                onClick={() => fileInputRef.current?.click()}
+                title="Import files from your PC into AKOS"
+              >
+                <Upload size={14} />
+                <span>Import</span>
+              </button>
+              {selectedNode && selectedNode.type === 'file' && (
+                <button
+                  type="button"
+                  className="tool-btn"
+                  onClick={() => {
+                    downloadVfsNodeToHost(selectedNode);
+                    kernel.notify(
+                      'Downloaded',
+                      `Saved ${selectedNode.name} to your computer.`,
+                      'success',
+                      'explorer',
+                    );
+                  }}
+                  title="Download selected file to your PC"
+                >
+                  <Download size={14} />
+                  <span>Download</span>
+                </button>
+              )}
+              {selectedNode && (
+                <button
+                  type="button"
+                  className="tool-btn tool-btn--danger"
+                  onClick={() => void deleteNode(selectedNode)}
+                >
+                  <Trash2 size={14} />
+                  <span>Trash</span>
+                </button>
+              )}
+            </>
           )}
           <div className="explorer__spacer" />
           <div className="seg-toggle">
