@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { APP_MANIFESTS } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import { WALLPAPERS } from '../kernel/theme';
@@ -9,7 +9,7 @@ import type {
   VfsNode,
   WallpaperId,
 } from '../kernel/types';
-import { joinPath } from '../kernel/vfs';
+import { downloadVfsNodeToHost, importHostFilesToVfs, joinPath } from '../kernel/vfs';
 import { AppIcon, FileTypeIcon } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
 
@@ -28,8 +28,42 @@ interface DesktopItem {
   node?: VfsNode;
 }
 
+interface IconPos {
+  x: number;
+  y: number;
+}
+
+const LAYOUT_PATH = '/etc/akos/desktop-layout.json';
+const ICON_W = 88;
+const ICON_H = 88;
+const START_X = 18;
+const START_Y = 50;
+const GAP = 10;
+
+function defaultPosition(index: number): IconPos {
+  const usableH = Math.max(240, window.innerHeight - START_Y - 96);
+  const perCol = Math.max(1, Math.floor(usableH / (ICON_H + GAP)));
+  const col = Math.floor(index / perCol);
+  const row = index % perCol;
+  return {
+    x: START_X + col * (ICON_W + GAP),
+    y: START_Y + row * (ICON_H + GAP),
+  };
+}
+
+function clampPos(x: number, y: number): IconPos {
+  const maxX = Math.max(START_X, window.innerWidth - ICON_W - 12);
+  const maxY = Math.max(START_Y, window.innerHeight - ICON_H - 86);
+  return {
+    x: Math.round(Math.max(8, Math.min(maxX, x))),
+    y: Math.round(Math.max(40, Math.min(maxY, y))),
+  };
+}
+
 export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: DesktopProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [positions, setPositions] = useState<Record<string, IconPos>>({});
+  const [draggingId, setDraggingId] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
     null,
   );
@@ -41,8 +75,30 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     height: number;
   } | null>(null);
   const surfaceRef = useRef<HTMLDivElement>(null);
+  const suppressClickRef = useRef<string | null>(null);
 
   const wallpaper = WALLPAPERS[settings.wallpaper] ?? WALLPAPERS.aurora;
+
+  useEffect(() => {
+    if (!booted) return;
+    try {
+      if (kernel.vfs.exists(LAYOUT_PATH)) {
+        const parsed = JSON.parse(kernel.vfs.readFile(LAYOUT_PATH)) as Record<string, IconPos>;
+        if (parsed && typeof parsed === 'object') {
+          setPositions(parsed);
+        }
+      }
+    } catch {
+      // Ignore corrupt layout file
+    }
+  }, [booted]);
+
+  const persistPositions = (next: Record<string, IconPos>) => {
+    setPositions(next);
+    void kernel.vfs.writeFile(LAYOUT_PATH, JSON.stringify(next, null, 2) + '\n', {
+      silent: true,
+    });
+  };
 
   const items = useMemo<DesktopItem[]>(() => {
     if (!booted || !settings.showDesktopIcons) return [];
@@ -104,6 +160,15 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         },
       },
       {
+        id: 'auto-arrange',
+        label: 'Auto-Arrange Icons',
+        dividerBefore: true,
+        onSelect: () => {
+          persistPositions({});
+          kernel.notify('Desktop arranged', 'Icons snapped back to the default grid.', 'info');
+        },
+      },
+      {
         id: 'open-term',
         label: 'Open Terminal Here',
         shortcut: 'Ctrl+Alt+T',
@@ -156,6 +221,16 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     ];
     if (item.kind === 'file' && item.node) {
       const target = item.node;
+      if (target.type === 'file') {
+        entries.push({
+          id: 'download',
+          label: 'Download to PC',
+          onSelect: () => {
+            downloadVfsNodeToHost(target);
+            kernel.notify('Downloaded', `Saved ${target.name} to your computer.`, 'success');
+          },
+        });
+      }
       entries.push({
         id: 'reveal',
         label: 'Show in File Explorer',
@@ -174,6 +249,67 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       });
     }
     setMenu({ x: e.clientX, y: e.clientY, entries });
+  };
+
+  const handleIconPointerDown = (
+    e: React.PointerEvent<HTMLButtonElement>,
+    item: DesktopItem,
+    index: number,
+  ) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    setSelectedIds([item.id]);
+
+    const origin = positions[item.id] ?? defaultPosition(index);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+
+    let moved = false;
+    let latestPos = origin;
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 5) return;
+      if (!moved) {
+        moved = true;
+        setDraggingId(item.id);
+      }
+      latestPos = clampPos(origin.x + dx, origin.y + dy);
+      setPositions((prev) => ({ ...prev, [item.id]: latestPos }));
+    };
+
+    const onUp = () => {
+      el.releasePointerCapture(e.pointerId);
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+      if (moved) {
+        suppressClickRef.current = item.id;
+        setDraggingId(null);
+        // Subtle 8px alignment snap on release for crisp spacing
+        const snapped = clampPos(
+          Math.round(latestPos.x / 8) * 8,
+          Math.round(latestPos.y / 8) * 8,
+        );
+        setPositions((prev) => {
+          const next = { ...prev, [item.id]: snapped };
+          void kernel.vfs.writeFile(LAYOUT_PATH, JSON.stringify(next, null, 2) + '\n', {
+            silent: true,
+          });
+          return next;
+        });
+        window.setTimeout(() => {
+          if (suppressClickRef.current === item.id) suppressClickRef.current = null;
+        }, 80);
+      }
+    };
+
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -202,27 +338,13 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   };
 
   const handleDrop = async (e: React.DragEvent) => {
+    if (!e.dataTransfer.files?.length) return;
     e.preventDefault();
     setDragOver(false);
-    const files = Array.from(e.dataTransfer.files);
-    if (files.length === 0) return;
-    for (const file of files) {
-      const dest = joinPath('/home/user/Desktop', file.name);
-      if (file.type.startsWith('image/')) {
-        const dataUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.readAsDataURL(file);
-        });
-        await kernel.vfs.writeFile(dest, dataUrl, { mimeType: file.type });
-      } else {
-        const text = await file.text();
-        await kernel.vfs.writeFile(dest, text, { mimeType: file.type || 'text/plain' });
-      }
-    }
+    const count = await importHostFilesToVfs(kernel.vfs, '/home/user/Desktop', e.dataTransfer.files);
     kernel.notify(
       'Imported to Desktop',
-      `Added ${files.length} file${files.length === 1 ? '' : 's'} to /home/user/Desktop.`,
+      `Added ${count} file${count === 1 ? '' : 's'} to /home/user/Desktop.`,
       'success',
       'explorer',
     );
@@ -236,10 +358,15 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       onContextMenu={openDesktopMenu}
       onPointerDown={handlePointerDown}
       onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
         if (!dragOver) setDragOver(true);
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragOver(false);
+        }
+      }}
       onDrop={(e) => void handleDrop(e)}
     >
       <div className="desktop__watermark" aria-hidden="true">
@@ -247,16 +374,22 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       </div>
 
       {settings.showDesktopIcons && (
-        <div className="desktop-grid">
-          {items.map((item) => {
+        <div className="desktop-canvas">
+          {items.map((item, idx) => {
             const selected = selectedIds.includes(item.id);
+            const dragging = draggingId === item.id;
+            const pos = positions[item.id] ?? defaultPosition(idx);
+            const clamped = clampPos(pos.x, pos.y);
             return (
               <button
                 key={item.id}
                 type="button"
-                className={`desktop-icon ${selected ? 'desktop-icon--selected' : ''}`}
+                className={`desktop-icon ${selected ? 'desktop-icon--selected' : ''} ${dragging ? 'desktop-icon--dragging' : ''}`}
+                style={{ left: clamped.x, top: clamped.y }}
+                onPointerDown={(e) => handleIconPointerDown(e, item, idx)}
                 onClick={(e) => {
                   e.stopPropagation();
+                  if (suppressClickRef.current === item.id) return;
                   setSelectedIds([item.id]);
                 }}
                 onDoubleClick={(e) => {

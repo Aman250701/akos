@@ -23,7 +23,14 @@ import { ContextMenu } from '../components/ContextMenu';
 import { FileTypeIcon } from '../components/AppIcon';
 import { kernel } from '../kernel/kernel';
 import type { ContextMenuEntry, VfsNode, WindowState } from '../kernel/types';
-import { basename, dirname, formatBytes, joinPath } from '../kernel/vfs';
+import {
+  basename,
+  dirname,
+  downloadVfsNodeToHost,
+  formatBytes,
+  importHostFilesToVfs,
+  joinPath,
+} from '../kernel/vfs';
 
 interface ExplorerProps {
   win: WindowState;
@@ -142,25 +149,11 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   };
 
   const importFiles = async (fileList: FileList | File[]) => {
-    const files = Array.from(fileList);
-    if (files.length === 0) return;
-    for (const file of files) {
-      const dest = joinPath(cwd, file.name);
-      if (file.type.startsWith('image/')) {
-        const dataUrl = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result ?? ''));
-          reader.readAsDataURL(file);
-        });
-        await kernel.vfs.writeFile(dest, dataUrl, { mimeType: file.type });
-      } else {
-        const text = await file.text();
-        await kernel.vfs.writeFile(dest, text, { mimeType: file.type || 'text/plain' });
-      }
-    }
+    const count = await importHostFilesToVfs(kernel.vfs, cwd, fileList);
+    if (count === 0) return;
     kernel.notify(
       'Imported files',
-      `Copied ${files.length} file${files.length === 1 ? '' : 's'} into ${cwd}`,
+      `Copied ${count} file${count === 1 ? '' : 's'} into ${cwd}`,
       'success',
       'explorer',
     );
@@ -180,6 +173,18 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     setSelectedPath(node.path);
     const items: ContextMenuEntry[] = [
       { id: 'open', label: 'Open', onSelect: () => openNode(node) },
+      ...(node.type === 'file'
+        ? [
+            {
+              id: 'download',
+              label: 'Download to PC',
+              onSelect: () => {
+                downloadVfsNodeToHost(node);
+                kernel.notify('Downloaded', `Saved ${node.name} to your computer.`, 'success', 'explorer');
+              },
+            },
+          ]
+        : []),
       {
         id: 'term',
         label: 'Open in Terminal',
@@ -246,12 +251,21 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     <div
       className={`explorer ${dragOver ? 'explorer--drop' : ''}`}
       onDragOver={(e) => {
+        if (!e.dataTransfer.types.includes('Files')) return;
         e.preventDefault();
+        e.stopPropagation();
         if (!dragOver) setDragOver(true);
       }}
-      onDragLeave={() => setDragOver(false)}
+      onDragLeave={(e) => {
+        e.stopPropagation();
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDragOver(false);
+        }
+      }}
       onDrop={(e) => {
+        if (!e.dataTransfer.files?.length) return;
         e.preventDefault();
+        e.stopPropagation();
         setDragOver(false);
         void importFiles(e.dataTransfer.files);
       }}
@@ -362,6 +376,25 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             <Upload size={14} />
             <span>Import</span>
           </button>
+          {selectedNode && selectedNode.type === 'file' && (
+            <button
+              type="button"
+              className="tool-btn"
+              onClick={() => {
+                downloadVfsNodeToHost(selectedNode);
+                kernel.notify(
+                  'Downloaded',
+                  `Saved ${selectedNode.name} to your computer.`,
+                  'success',
+                  'explorer',
+                );
+              }}
+              title="Download selected file to your PC"
+            >
+              <Download size={14} />
+              <span>Download</span>
+            </button>
+          )}
           {selectedNode && (
             <button
               type="button"

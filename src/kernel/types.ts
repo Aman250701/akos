@@ -114,6 +114,7 @@ export interface OsSettings {
   username: string;
   hostname: string;
   bootAnimation: boolean;
+  autoBootLinux: boolean;
 }
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';

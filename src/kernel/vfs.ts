@@ -62,12 +62,100 @@ export function guessMimeType(path: string): string {
   if (lower.endsWith('.css')) return 'text/css';
   if (lower.endsWith('.html')) return 'text/html';
   if (lower.endsWith('.sh')) return 'application/x-sh';
+  if (lower.endsWith('.py')) return 'text/x-python';
+  if (lower.endsWith('.c') || lower.endsWith('.h')) return 'text/x-c';
+  if (lower.endsWith('.rs')) return 'text/x-rust';
+  if (lower.endsWith('.go')) return 'text/x-go';
+  if (lower.endsWith('.yaml') || lower.endsWith('.yml')) return 'text/yaml';
+  if (lower.endsWith('.csv')) return 'text/csv';
+  if (lower.endsWith('.xml')) return 'application/xml';
+  if (lower.endsWith('.pdf')) return 'application/pdf';
+  if (lower.endsWith('.zip')) return 'application/zip';
+  if (lower.endsWith('.gz') || lower.endsWith('.tgz')) return 'application/gzip';
+  if (lower.endsWith('.wasm')) return 'application/wasm';
   if (lower.endsWith('.svg')) return 'image/svg+xml';
   if (lower.endsWith('.png')) return 'image/png';
   if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
   if (lower.endsWith('.webp')) return 'image/webp';
   if (lower.endsWith('.gif')) return 'image/gif';
-  return 'text/plain';
+  return 'application/octet-stream';
+}
+
+const TEXT_EXT_RE =
+  /\.(txt|md|markdown|json|js|mjs|cjs|ts|tsx|jsx|css|scss|html|htm|xml|svg|sh|bash|zsh|py|c|h|cpp|hpp|rs|go|java|rb|php|sql|yaml|yml|toml|ini|conf|cfg|env|csv|log)$/i;
+
+export function isLikelyTextFile(file: File): boolean {
+  if (file.type.startsWith('text/')) return true;
+  if (
+    file.type === 'application/json' ||
+    file.type === 'application/javascript' ||
+    file.type === 'application/xml' ||
+    file.type === 'image/svg+xml'
+  ) {
+    return true;
+  }
+  if (file.type.startsWith('image/') || file.type === 'application/pdf' || file.type === 'application/zip') {
+    return false;
+  }
+  return TEXT_EXT_RE.test(file.name);
+}
+
+export function vfsContentToBlob(node: Pick<VfsNode, 'content' | 'mimeType' | 'name'>): Blob {
+  const content = node.content ?? '';
+  if (content.startsWith('data:image/svg+xml;charset=utf-8,')) {
+    const svg = decodeURIComponent(content.slice('data:image/svg+xml;charset=utf-8,'.length));
+    return new Blob([svg], { type: 'image/svg+xml' });
+  }
+  const base64Match = /^data:([^;]+);base64,(.*)$/s.exec(content);
+  if (base64Match) {
+    const bin = atob(base64Match[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: base64Match[1] || node.mimeType || 'application/octet-stream' });
+  }
+  return new Blob([content], { type: node.mimeType || 'text/plain;charset=utf-8' });
+}
+
+export function downloadVfsNodeToHost(node: VfsNode): void {
+  if (node.type !== 'file') return;
+  const blob = vfsContentToBlob(node);
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = node.name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export async function importHostFilesToVfs(
+  vfs: VirtualFileSystem,
+  targetDir: string,
+  fileList: FileList | File[],
+): Promise<number> {
+  const files = Array.from(fileList);
+  for (const file of files) {
+    const dest = joinPath(targetDir, file.name);
+    if (file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg')) {
+      const svgText = await file.text();
+      await vfs.writeFile(dest, `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svgText)}`, {
+        mimeType: 'image/svg+xml',
+      });
+    } else if (isLikelyTextFile(file)) {
+      const text = await file.text();
+      await vfs.writeFile(dest, text, { mimeType: file.type || guessMimeType(file.name) });
+    } else {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result ?? ''));
+        reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
+        reader.readAsDataURL(file);
+      });
+      await vfs.writeFile(dest, dataUrl, { mimeType: file.type || guessMimeType(file.name) });
+    }
+  }
+  return files.length;
 }
 
 export function formatBytes(bytes: number): string {

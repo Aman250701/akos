@@ -20,6 +20,7 @@ import { VirtualFileSystem, basename } from './vfs';
 const SETTINGS_PATH = '/etc/akos/settings.json';
 const TOP_BAR_HEIGHT = 34;
 const DOCK_SAFE_HEIGHT = 78;
+const BOOT_HOLD_MS = 18000;
 
 export interface KernelState {
   booted: boolean;
@@ -131,14 +132,15 @@ export class AkosKernel {
     const coi = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
     this.pushBootLog(
       'linux',
-      coi
-        ? 'SharedArrayBuffer active — v86 Linux 6.8 subsystem ready'
-        : 'COOP/COEP inactive — v86 Linux 6.8 running single-threaded',
+      loadedSettings.autoBootLinux
+        ? `Auto-booting ${this.linux.getSnapshot().distro === 'alpine' ? 'Alpine 3.25' : 'Buildroot 6.8'} in background (${coi ? 'COOP/COEP active' : 'single-thread'})`
+        : 'Background Linux auto-boot disabled in Settings',
       'info',
     );
-    await this.delay(loadedSettings.bootAnimation ? 280 : 60);
 
-    this.pushBootLog('wm', 'Desktop compositor started — welcome to AKOS', 'ok');
+    if (loadedSettings.autoBootLinux) {
+      void this.linux.start();
+    }
 
     if (this.telemetryTimer === null) {
       this.telemetryTimer = window.setInterval(() => {
@@ -146,8 +148,20 @@ export class AkosKernel {
       }, 2200);
     }
 
+    this.pushBootLog('wm', 'Desktop compositor started — welcome to AKOS', 'ok');
+
     if (loadedSettings.bootAnimation) {
-      await this.delay(240);
+      // Keep the boot screen up for ~12s (or less if Linux finishes early) so the VM gets a head start.
+      // Users can click or press Esc/Enter at any time to jump straight into the desktop.
+      const waitStart = Date.now();
+      while (!this.state.booted) {
+        const elapsed = Date.now() - waitStart;
+        const vmState = this.linux.getSnapshot();
+        if (elapsed >= BOOT_HOLD_MS) break;
+        if (loadedSettings.autoBootLinux && vmState.shellReady) break;
+        if (!loadedSettings.autoBootLinux && elapsed >= 450) break;
+        await this.delay(180);
+      }
     }
     this.finishBoot();
   }

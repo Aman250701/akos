@@ -51,6 +51,7 @@ export interface LinuxVmSnapshot {
   pid: number | null;
   mountReady: boolean;
   assetsReady: Record<LinuxDistro, boolean> | null;
+  shellReady: boolean;
   syncedFileCount: number;
   autoSyncActive: boolean;
   lastSyncAt: number | null;
@@ -162,11 +163,21 @@ function decodeGuestBytesToVfs(path: string, bytes: Uint8Array): { content: stri
     }
     return { content: text, mimeType: 'image/svg+xml' };
   }
-  if (/\.(png|jpg|jpeg|webp|gif)$/.test(lower)) {
+  if (/\.(png|jpg|jpeg|webp|gif|pdf|zip|gz|tgz|wasm|bin)$/.test(lower)) {
     return {
       content: `data:${mimeType};base64,${bytesToBase64(bytes)}`,
       mimeType,
     };
+  }
+  // Fallback binary detection (null bytes) so arbitrary compiled binaries stay intact
+  const sampleLen = Math.min(bytes.length, 4096);
+  for (let i = 0; i < sampleLen; i++) {
+    if (bytes[i] === 0) {
+      return {
+        content: `data:${mimeType};base64,${bytesToBase64(bytes)}`,
+        mimeType,
+      };
+    }
   }
   return { content: new TextDecoder().decode(bytes), mimeType };
 }
@@ -245,6 +256,7 @@ export class LinuxVmManager {
     pid: null,
     mountReady: false,
     assetsReady: null,
+    shellReady: false,
     syncedFileCount: 0,
     autoSyncActive: false,
     lastSyncAt: null,
@@ -341,6 +353,12 @@ export class LinuxVmManager {
         cmds.push(`cd /mnt${HOME_ROOT} && ls`);
 
         this.emulator.serial0_send(`${cmds.join('; ')}\n`);
+        this.setState({ shellReady: true });
+        this.onNotify(
+          `${this.state.distro === 'alpine' ? 'Alpine Linux 3.25' : 'Buildroot Linux 6.8'} ready`,
+          'Open Terminal → Linux VM (v86) to use your synced shell.',
+          'success',
+        );
       }, 180);
     }
   }
@@ -396,6 +414,7 @@ export class LinuxVmManager {
       progressText: 'Checking VM runtime assets…',
       startedAt: Date.now(),
       mountReady: false,
+      shellReady: false,
       syncedFileCount: 0,
       autoSyncActive: false,
       lastSyncAt: null,
@@ -644,6 +663,7 @@ export class LinuxVmManager {
       startedAt: null,
       pid: null,
       mountReady: false,
+      shellReady: false,
       syncedFileCount: 0,
       autoSyncActive: false,
       lastSyncAt: null,

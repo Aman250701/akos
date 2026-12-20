@@ -131,8 +131,26 @@
   text-overflow: ellipsis;
 }
 
+.boot-enter-btn {
+  margin-top: 8px;
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid rgba(56, 189, 248, 0.45);
+  background: rgba(56, 189, 248, 0.16);
+  color: #e0f2fe;
+  font-size: 12px;
+  font-weight: 600;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.boot-enter-btn:hover {
+  background: rgba(56, 189, 248, 0.28);
+  border-color: rgba(56, 189, 248, 0.8);
+}
+
 .boot-hint {
-  margin-top: 6px;
+  margin-top: 2px;
   font-size: 11px;
   color: #64748b;
 }
@@ -294,21 +312,15 @@
   color: rgba(15, 23, 42, 0.045);
 }
 
-.desktop-grid {
+.desktop-canvas {
   position: relative;
   z-index: 2;
-  padding: 50px 18px 92px;
-  display: grid;
-  grid-auto-flow: column;
-  grid-template-rows: repeat(auto-fill, 92px);
-  grid-auto-columns: 92px;
-  gap: 8px;
+  width: 100%;
   height: 100%;
-  width: fit-content;
-  align-content: start;
 }
 
 .desktop-icon {
+  position: absolute;
   width: 88px;
   min-height: 84px;
   padding: 8px 4px;
@@ -319,7 +331,9 @@
   flex-direction: column;
   align-items: center;
   gap: 6px;
-  transition: background 120ms ease, border-color 120ms ease;
+  cursor: grab;
+  touch-action: none;
+  transition: background 120ms ease, border-color 120ms ease, box-shadow 120ms ease;
 }
 
 .desktop-icon:hover {
@@ -330,6 +344,13 @@
 .desktop-icon--selected {
   background: var(--accent-soft);
   border-color: var(--accent);
+}
+
+.desktop-icon--dragging {
+  cursor: grabbing;
+  z-index: 20;
+  opacity: 0.92;
+  box-shadow: 0 14px 28px rgba(0, 0, 0, 0.38);
 }
 
 .desktop-icon__label {

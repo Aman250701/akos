@@ -233,6 +233,25 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
               </button>
             </div>
 
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Auto-Boot Linux in Background</div>
+                <div className="setting-row__desc">
+                  Start the v86 Linux VM during startup so it warms up while you use the desktop.
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${settings.autoBootLinux ? 'on' : ''}`}
+                onClick={() =>
+                  void kernel.updateSettings({ autoBootLinux: !settings.autoBootLinux })
+                }
+                aria-pressed={settings.autoBootLinux}
+              >
+                <span />
+              </button>
+            </div>
+
             <form
               className="identity-form"
               onSubmit={(e) => {

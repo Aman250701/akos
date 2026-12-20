@@ -11,9 +11,7 @@ A browser-based operating system built with React, TypeScript, and Vite using a 
 - **AKOS Shell (`shell.ts`)**: Interactive command interpreter supporting pipes (`|`), redirects (`>`, `>>`), chaining (`;`), `$VARS`, `~`, tab completion, history, and commands including `ls`, `cd`, `cat`, `echo`, `touch`, `mkdir`, `rm`, `mv`, `cp`, `tree`, `find`, `grep`, `head`, `tail`, `wc`, `stat`, `ps`, `kill`, `neofetch`, `open`, `calc`, `mount`, `linux`, `theme`, and `reboot`.
 
 ### Desktop Shell (`src/components/`)
-- Boot splash with live kernel init logs (click or `Esc` to skip)
-- Draggable, 8-way resizable, edge-snappable window manager (`left` / `right` / `top` maximize)
-- Top status bar, floating dock, Spotlight-style Launcher, context menus, desktop marquee selection, host file drag-and-drop import, and toast notifications
+- **Desktop Shell**: Boot splash (~18s warm-up while Linux boots in the background), freely draggable persistent desktop icons (`Auto-Arrange Icons` on right-click), marquee selection, binary-safe host drag-and-drop import, right-click `Download to PC`, top bar, floating dock, Spotlight launcher, and toast notifications.
 
 ### Built-in Apps (`src/apps/`)
 - **File Explorer**: Sidebar places, breadcrumbs, grid/list views, inline rename, filter, context menus, and drag-and-drop import from your PC.
