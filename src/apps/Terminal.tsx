@@ -24,7 +24,7 @@ export function Terminal({ win }: TerminalProps) {
     kernel.linux.getSnapshot,
   );
   const home = '/home/user';
-  const [tab, setTab] = useState<'shell' | 'linux'>('shell');
+  const [tab, setTab] = useState<'shell' | 'linux'>(win.launchArgs?.tab ?? 'shell');
   const [cwd, setCwd] = useState(win.launchArgs?.cwd ?? home);
   const [env, setEnv] = useState<Record<string, string>>({
     USER: settings.username,
@@ -53,6 +53,12 @@ export function Terminal({ win }: TerminalProps) {
   const entryIdRef = useRef(1);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (win.launchArgs?.tab) {
+      setTab(win.launchArgs.tab);
+    }
+  }, [win.launchArgs?.tab]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });

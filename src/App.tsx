@@ -7,6 +7,7 @@ import { Settings } from './apps/Settings';
 import { TaskManager } from './apps/TaskManager';
 import { Terminal } from './apps/Terminal';
 import { BootScreen } from './components/BootScreen';
+import { ControlCenter } from './components/ControlCenter';
 import { Desktop } from './components/Desktop';
 import { Dock } from './components/Dock';
 import { Launcher } from './components/Launcher';
@@ -47,6 +48,7 @@ export function App() {
   useKernelBoot();
   const state = useKernelState();
   const [launcherOpen, setLauncherOpen] = useState(false);
+  const [controlOpen, setControlOpen] = useState(false);
   const [snapZone, setSnapZone] = useState<SnapZone>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherWins, setSwitcherWins] = useState<WindowState[]>([]);
@@ -140,7 +142,17 @@ export function App() {
             settings={state.settings}
             activeWindow={activeWindow}
             processCount={procCount}
+            notificationCount={state.notificationHistory.length}
+            controlOpen={controlOpen}
+            onToggleControl={() => setControlOpen((v) => !v)}
             onOpenLauncher={() => setLauncherOpen(true)}
+          />
+
+          <ControlCenter
+            open={controlOpen}
+            onClose={() => setControlOpen(false)}
+            settings={state.settings}
+            history={state.notificationHistory}
           />
 
           {snapStyle && <div className="snap-preview" style={snapStyle} />}

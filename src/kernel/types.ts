@@ -13,6 +13,8 @@ export interface AppLaunchArgs {
   filePath?: string;
   cwd?: string;
   section?: string;
+  tab?: 'shell' | 'linux';
+  runCommand?: string;
 }
 
 export interface AppManifest {

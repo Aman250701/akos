@@ -48,6 +48,7 @@ export interface KernelState {
   windows: WindowState[];
   activeWindowId: string | null;
   notifications: NotificationItem[];
+  notificationHistory: NotificationItem[];
   vfsVersion: number;
   procVersion: number;
   bootTime: number;
@@ -75,6 +76,7 @@ export class AkosKernel {
     windows: [],
     activeWindowId: null,
     notifications: [],
+    notificationHistory: [],
     vfsVersion: 0,
     procVersion: 0,
     bootTime: Date.now(),
@@ -599,6 +601,7 @@ export class AkosKernel {
     };
     this.setState({
       notifications: [item, ...this.state.notifications].slice(0, 6),
+      notificationHistory: [item, ...this.state.notificationHistory].slice(0, 30),
     });
     this.bus.emit('notification:push', item);
     window.setTimeout(() => {
@@ -610,6 +613,16 @@ export class AkosKernel {
     this.setState({
       notifications: this.state.notifications.filter((n) => n.id !== id),
     });
+  };
+
+  removeHistoryNotification = (id: string): void => {
+    this.setState({
+      notificationHistory: this.state.notificationHistory.filter((n) => n.id !== id),
+    });
+  };
+
+  clearNotificationHistory = (): void => {
+    this.setState({ notificationHistory: [] });
   };
 
   exportVfsBackup = (): void => {

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Activity, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react';
+import { Activity, Bell, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import type { OsSettings, WindowState } from '../kernel/types';
@@ -8,10 +8,21 @@ interface TopBarProps {
   settings: OsSettings;
   activeWindow: WindowState | null;
   processCount: number;
+  notificationCount: number;
+  controlOpen: boolean;
+  onToggleControl: () => void;
   onOpenLauncher: () => void;
 }
 
-export function TopBar({ settings, activeWindow, processCount, onOpenLauncher }: TopBarProps) {
+export function TopBar({
+  settings,
+  activeWindow,
+  processCount,
+  notificationCount,
+  controlOpen,
+  onToggleControl,
+  onOpenLauncher,
+}: TopBarProps) {
   const [now, setNow] = useState(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState(false);
 
@@ -119,6 +130,17 @@ export function TopBar({ settings, activeWindow, processCount, onOpenLauncher }:
           aria-label="Toggle fullscreen"
         >
           {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+        </button>
+
+        <button
+          type="button"
+          className={`top-bar__icon-btn top-bar__bell ${controlOpen ? 'top-bar__bell--active' : ''}`}
+          onClick={onToggleControl}
+          title="Notification Center & Quick Settings"
+          aria-label="Open Notification Center and Quick Settings"
+        >
+          <Bell size={13} />
+          {notificationCount > 0 && <span className="top-bar__badge">{Math.min(notificationCount, 9)}</span>}
         </button>
 
         <button
