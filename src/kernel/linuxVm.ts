@@ -6,6 +6,7 @@ import { guessMimeType, type VirtualFileSystem } from './vfs';
 
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
 export type LinuxDistro = 'alpine' | 'buildroot';
+export type LinuxNetworkState = 'offline' | 'connecting' | 'connected';
 
 export interface LinuxNetworkPreset {
   id: string;
@@ -55,6 +56,8 @@ export interface LinuxVmSnapshot {
   syncedFileCount: number;
   autoSyncActive: boolean;
   lastSyncAt: number | null;
+  eth0Ip: string | null;
+  networkState: LinuxNetworkState;
 }
 
 interface Fs9pInode {
@@ -77,6 +80,18 @@ type SerialListener = (byte: number) => void;
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;
 const S_IFREG = 0o100000;
+
+const RELAY_STORAGE_KEY = 'akos_vm_relay_url';
+
+function loadSavedRelay(): string {
+  try {
+    const saved = localStorage.getItem(RELAY_STORAGE_KEY);
+    if (saved !== null) return saved;
+  } catch {
+    // Ignore storage access restrictions
+  }
+  return NETWORK_PRESETS[0].relayUrl;
+}
 
 const MAX_SCROLLBACK_BYTES = 196608; // 192 KB ring buffer
 const HOME_ROOT = '/home/user';
@@ -251,7 +266,7 @@ export class LinuxVmManager {
   private state: LinuxVmSnapshot = {
     status: 'idle',
     distro: 'alpine',
-    relayUrl: NETWORK_PRESETS[0].relayUrl,
+    relayUrl: loadSavedRelay(),
     error: null,
     progressText: '',
     startedAt: null,
@@ -262,6 +277,8 @@ export class LinuxVmManager {
     syncedFileCount: 0,
     autoSyncActive: false,
     lastSyncAt: null,
+    eth0Ip: null,
+    networkState: 'offline',
   };
 
   constructor(
@@ -299,6 +316,11 @@ export class LinuxVmManager {
 
   setRelayUrl(relayUrl: string): void {
     if (this.isRunning()) return;
+    try {
+      localStorage.setItem(RELAY_STORAGE_KEY, relayUrl);
+    } catch {
+      // Ignore storage access restrictions
+    }
     this.setState({ relayUrl, error: null });
   }
 
@@ -316,8 +338,14 @@ export class LinuxVmManager {
 
     if (this.state.status !== 'running') return;
 
-    this.serialTail = (this.serialTail + String.fromCharCode(byte)).slice(-200);
+    this.serialTail = (this.serialTail + String.fromCharCode(byte)).slice(-280);
     const clean = stripAnsi(this.serialTail);
+
+    // Track eth0 IPv4 lease live from serial output
+    const ipMatch = /inet\s+(\d{1,3}(?:\.\d{1,3}){3})\//.exec(clean);
+    if (ipMatch && ipMatch[1] !== '127.0.0.1' && ipMatch[1] !== this.state.eth0Ip) {
+      this.setState({ eth0Ip: ipMatch[1], networkState: 'connected' });
+    }
 
     // 1. Auto-login on Alpine Linux live ISO (`localhost login:`)
     if (this.state.distro === 'alpine' && !this.autoLoginSent && /login:\s*$/.test(clean)) {
@@ -342,7 +370,8 @@ export class LinuxVmManager {
             cmds.push(
               `printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories`,
             );
-            cmds.push('ip link set eth0 up 2>/dev/null && (udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 &)');
+            cmds.push('ip link set eth0 up 2>/dev/null && (udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet || true) &');
+            this.setState({ networkState: 'connecting' });
           }
         }
 
@@ -429,6 +458,8 @@ export class LinuxVmManager {
       syncedFileCount: 0,
       autoSyncActive: false,
       lastSyncAt: null,
+      eth0Ip: null,
+      networkState: relayUrl ? 'connecting' : 'offline',
     });
 
     const ready = await this.checkAssets(true);
@@ -678,6 +709,8 @@ export class LinuxVmManager {
       syncedFileCount: 0,
       autoSyncActive: false,
       lastSyncAt: null,
+      eth0Ip: null,
+      networkState: 'offline',
     });
   }
 
@@ -707,8 +740,9 @@ export class LinuxVmManager {
 
   bringUpNetwork(): void {
     if (!this.emulator || this.state.status !== 'running') return;
+    this.setState({ networkState: 'connecting', eth0Ip: null });
     this.emulator.serial0_send(
-      'modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip addr show eth0\n',
+      'modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0\n',
     );
   }
 

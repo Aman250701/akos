@@ -1,4 +1,4 @@
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
@@ -24,6 +24,8 @@ export function LinuxConsole() {
   const hostRef = useRef<HTMLDivElement>(null);
   const termRef = useRef<XTerm | null>(null);
   const fitRef = useRef<FitAddon | null>(null);
+  const isPresetRelay = NETWORK_PRESETS.some((p) => p.relayUrl === vm.relayUrl);
+  const [useCustomRelay, setUseCustomRelay] = useState(!isPresetRelay && Boolean(vm.relayUrl));
 
   useEffect(() => {
     void kernel.linux.checkAssets();
@@ -124,6 +126,24 @@ export function LinuxConsole() {
               title="Two-way sync active across all of /home/user"
             >
               Auto-Sync · {vm.syncedFileCount}
+            </span>
+          )}
+          {vm.relayUrl && (
+            <span
+              className={`pill pill--${
+                vm.networkState === 'connected'
+                  ? 'ok'
+                  : vm.networkState === 'connecting'
+                    ? 'amber'
+                    : 'muted'
+              }`}
+              title={`Relay: ${vm.relayUrl}`}
+            >
+              {vm.networkState === 'connected' && vm.eth0Ip
+                ? `eth0 · ${vm.eth0Ip}`
+                : vm.networkState === 'connecting'
+                  ? 'eth0 · DHCP…'
+                  : 'eth0 · offline'}
             </span>
           )}
           {vm.progressText && <span className="linux-progress">{vm.progressText}</span>}
@@ -268,15 +288,36 @@ export function LinuxConsole() {
               <select
                 id="akos-relay-select"
                 className="linux-select"
-                value={vm.relayUrl}
-                onChange={(e) => kernel.linux.setRelayUrl(e.target.value)}
+                value={useCustomRelay ? '__custom__' : vm.relayUrl}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  if (val === '__custom__') {
+                    setUseCustomRelay(true);
+                    if (isPresetRelay) kernel.linux.setRelayUrl('ws://localhost:8080/');
+                  } else {
+                    setUseCustomRelay(false);
+                    kernel.linux.setRelayUrl(val);
+                  }
+                }}
               >
                 {NETWORK_PRESETS.map((p) => (
                   <option key={p.id} value={p.relayUrl}>
                     {p.label} {p.relayUrl ? `(${p.relayUrl})` : ''}
                   </option>
                 ))}
+                <option value="__custom__">Custom Relay URL…</option>
               </select>
+              {useCustomRelay && (
+                <input
+                  type="text"
+                  className="linux-select"
+                  value={vm.relayUrl}
+                  onChange={(e) => kernel.linux.setRelayUrl(e.target.value)}
+                  placeholder="ws://localhost:8080/ or wisps://your-relay/"
+                  spellCheck={false}
+                  aria-label="Custom relay URL"
+                />
+              )}
             </div>
 
             <div className="linux-grid">
