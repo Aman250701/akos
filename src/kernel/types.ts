@@ -7,6 +7,7 @@ export type AppId =
   | 'gallery'
   | 'calculator'
   | 'tasks'
+  | 'store'
   | 'settings';
 
 export type AppCategory = 'system' | 'productivity' | 'utilities' | 'creative';
@@ -17,6 +18,7 @@ export interface AppLaunchArgs {
   section?: string;
   tab?: 'shell' | 'linux';
   runCommand?: string;
+  pluginId?: string;
 }
 
 export interface AppManifest {

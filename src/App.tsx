@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { AppStore } from './apps/AppStore';
 import { Calculator } from './apps/Calculator';
 import { Editor } from './apps/Editor';
 import { Explorer } from './apps/Explorer';
@@ -14,6 +15,7 @@ import { Desktop } from './components/Desktop';
 import { Dock } from './components/Dock';
 import { Launcher } from './components/Launcher';
 import { Notifications } from './components/Notifications';
+import { PluginFrame } from './components/PluginFrame';
 import { TopBar } from './components/TopBar';
 import { WindowFrame } from './components/WindowFrame';
 import { WindowSwitcher } from './components/WindowSwitcher';
@@ -39,6 +41,11 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
       return <Calculator />;
     case 'tasks':
       return <TaskManager procVersion={state.procVersion} vfsVersion={state.vfsVersion} />;
+    case 'store':
+      if (win.launchArgs?.pluginId) {
+        return <PluginFrame win={win} pluginId={win.launchArgs.pluginId} />;
+      }
+      return <AppStore vfsVersion={state.vfsVersion} />;
     case 'settings':
       return (
         <Settings

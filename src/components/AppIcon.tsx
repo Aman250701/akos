@@ -10,6 +10,7 @@ import {
   FolderOpen,
   Image as ImageIcon,
   Palette,
+  Puzzle,
   Settings,
   Terminal,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ const GLYPH_MAP: Record<AppId, typeof Folder> = {
   gallery: ImageIcon,
   calculator: Calculator,
   tasks: Activity,
+  store: Puzzle,
   settings: Settings,
 };
 

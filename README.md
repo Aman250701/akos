@@ -14,13 +14,16 @@ A browser-based operating system built with React, TypeScript, and Vite using a 
 - **Desktop Shell**: Boot splash (~18s warm-up while Linux boots in the background), freely draggable persistent desktop icons (`Auto-Arrange Icons` on right-click), marquee selection, binary-safe host drag-and-drop import, right-click `Download to PC`, top bar, floating dock, Spotlight launcher, and toast notifications.
 
 ### Built-in Apps (`src/apps/`)
-- **File Explorer**: Sidebar places, breadcrumbs, grid/list views, inline rename, filter, context menus, and drag-and-drop import from your PC.
-- **Terminal**: Interactive `akos-sh` tab plus a `Linux VM (v86)` Phase 3 readiness tab.
-- **Notes & Code**: Editor with line numbers, `Ctrl+S` save to VFS, live Markdown preview, and export to PC.
-- **Canvas Studio**: Drawing tools, shapes, undo stack, image viewer, and PNG save straight into `/home/user/Pictures/`.
+- **File Explorer**: Sidebar places, breadcrumbs, grid/list views, multi-select (`Ctrl`/`Shift`+Click, `Ctrl+A`), internal drag-and-drop (including Desktop ↔ Explorer), clipboard (`Ctrl+C`/`X`/`V`), Recycle Bin (`~/.trash` with Restore/Empty), binary-safe import, per-file download, folder **Download as ZIP** (`jszip`), and context menus.
+- **Terminal**: Interactive `akos-sh` tab plus **Linux VM (v86)** (Alpine 3.25 + Buildroot 6.8 with live two-way sync).
+- **Notes & Code**: **CodeMirror 6** editor with syntax highlighting, multi-file tabs, Find/Replace (`Ctrl+F`), `Ctrl+S` save to VFS, live Markdown preview, and **Run in Linux** for `.py`/`.sh`/`.c`/`.js` files.
+- **Web Playground**: Sandboxed HTML/CSS/JS live preview wired to `/home/user/Documents/projects/` with console capture and desktop/mobile toggles.
+- **Canvas Studio**: Drawing tools, shapes, undo stack, image editor, and PNG save straight into `/home/user/Pictures/`.
+- **Gallery & Media**: Thumbnail gallery with lightbox zoom/slideshow for images plus audio/video playback.
+- **App Store & SDK**: Install, create, export, and launch custom sandboxed iframe plugins communicating with AKOS (`vfs:read`, `vfs:write`, `notify`, `window`) over `postMessage`.
 - **Calculator**: Standard calculator with keyboard shortcuts and history tape.
 - **Task Manager**: Real process list with End Task, live SVG performance sparklines, and mount table.
-- **Settings**: Dark/Light mode, 6 accents, 6 wallpapers, glass blur, dock scale, identity editor, JSON VFS backup/restore, factory reset, and reboot.
+- **Settings**: Dark/Light mode, 6 accents, 6 wallpapers, glass blur, dock scale, session restore toggle, auto-boot Linux toggle, identity editor, JSON VFS backup/restore, factory reset, and reboot.
 
 ## Keyboard Shortcuts
 | Shortcut | Action |
