@@ -79,12 +79,19 @@ export function App() {
       } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 't') {
         e.preventDefault();
         kernel.openApp('terminal');
+      } else if (e.ctrlKey && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
+        e.preventDefault();
+        const cur = kernel.getSnapshot().activeWorkspace;
+        const next = e.key === 'ArrowLeft' ? (cur + 2) % 3 : (cur + 1) % 3;
+        kernel.switchWorkspace(next);
+        kernel.notify(`Workspace ${next + 1}`, 'Use Ctrl+Alt+Left/Right to switch.', 'info');
       } else if (e.altKey && e.key === 'Tab') {
         e.preventDefault();
         const cur = kernel.getSnapshot();
-        if (cur.windows.length === 0) return;
+        const wsWins = cur.windows.filter((w) => w.workspace === cur.activeWorkspace);
+        if (wsWins.length === 0) return;
         if (!switcherOpen) {
-          const ordered = [...cur.windows].sort((a, b) => b.zIndex - a.zIndex);
+          const ordered = [...wsWins].sort((a, b) => b.zIndex - a.zIndex);
           const startIdx = ordered.length > 1 ? (e.shiftKey ? ordered.length - 1 : 1) : 0;
           setSwitcherWins(ordered);
           setSwitcherIdx(startIdx);
@@ -128,7 +135,9 @@ export function App() {
     };
   }, [state.booted, switcherOpen, switcherWins, switcherIdx]);
 
-  const activeWindow = state.windows.find((w) => w.id === state.activeWindowId) ?? null;
+  const visibleWindows = state.windows.filter((w) => w.workspace === state.activeWorkspace);
+  const occupiedWorkspaces = [...new Set(state.windows.map((w) => w.workspace))];
+  const activeWindow = visibleWindows.find((w) => w.id === state.activeWindowId) ?? null;
   const procCount = kernel.procs.list().length;
 
   const snapStyle =
@@ -154,6 +163,8 @@ export function App() {
           <TopBar
             settings={state.settings}
             activeWindow={activeWindow}
+            activeWorkspace={state.activeWorkspace}
+            occupiedWorkspaces={occupiedWorkspaces}
             processCount={procCount}
             notificationCount={state.notificationHistory.length}
             controlOpen={controlOpen}
@@ -170,7 +181,7 @@ export function App() {
 
           {snapStyle && <div className="snap-preview" style={snapStyle} />}
 
-          {state.windows.map((win) => (
+          {visibleWindows.map((win) => (
             <WindowFrame
               key={win.id}
               win={win}

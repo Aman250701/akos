@@ -7,6 +7,8 @@ import type { OsSettings, WindowState } from '../kernel/types';
 interface TopBarProps {
   settings: OsSettings;
   activeWindow: WindowState | null;
+  activeWorkspace: number;
+  occupiedWorkspaces: number[];
   processCount: number;
   notificationCount: number;
   controlOpen: boolean;
@@ -17,6 +19,8 @@ interface TopBarProps {
 export function TopBar({
   settings,
   activeWindow,
+  activeWorkspace,
+  occupiedWorkspaces,
   processCount,
   notificationCount,
   controlOpen,
@@ -87,7 +91,23 @@ export function TopBar({
           <span>AKOS</span>
         </button>
         <span className="top-bar__sep" />
-        <span className="top-bar__active">{activeAppLabel}</span>
+        <div className="ws-strip" role="tablist" aria-label="Virtual workspaces">
+          {[0, 1, 2].map((idx) => (
+            <button
+              key={idx}
+              type="button"
+              role="tab"
+              aria-selected={activeWorkspace === idx}
+              className={`ws-btn ${activeWorkspace === idx ? 'active' : ''} ${occupiedWorkspaces.includes(idx) ? 'has-wins' : ''}`}
+              onClick={() => kernel.switchWorkspace(idx)}
+              title={`Workspace ${idx + 1} (Ctrl+Alt+Left/Right)`}
+            >
+              {idx + 1}
+            </button>
+          ))}
+        </div>
+        <span className="top-bar__sep top-bar__desktop-only" />
+        <span className="top-bar__active top-bar__desktop-only">{activeAppLabel}</span>
       </div>
 
       <button

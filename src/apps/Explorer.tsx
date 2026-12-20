@@ -298,6 +298,11 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     } else if (e.key === 'Delete' && selectedPaths.length > 0) {
       e.preventDefault();
       void deletePaths(selectedPaths);
+    } else if (e.key === 'F2' && selectedPaths.length === 1 && !inTrash) {
+      e.preventDefault();
+      const target = selectedPaths[0];
+      setRenamingPath(target);
+      setRenameValue(basename(target));
     }
   };
 

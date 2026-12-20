@@ -81,6 +81,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   const [newFolderModal, setNewFolderModal] = useState<{ defaultName: string; value: string } | null>(
     null,
   );
+  const [renameModal, setRenameModal] = useState<{ node: VfsNode; value: string } | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const [marquee, setMarquee] = useState<{
     x: number;
@@ -222,6 +223,36 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     }
     await kernel.vfs.mkdir(target, true);
     kernel.notify('Folder created', `Created ${target}`, 'success', 'explorer');
+  };
+
+  const confirmRename = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameModal) return;
+    const raw = renameModal.value.trim().replace(/[\\/]/g, '-');
+    const target = renameModal.node;
+    setRenameModal(null);
+    if (!raw || raw === target.name) return;
+    try {
+      const next = await kernel.vfs.rename(target.path, joinPath('/home/user/Desktop', raw));
+      // Preserve desktop icon position under the renamed VFS key
+      const oldKey = `vfs:${target.path}`;
+      const newKey = `vfs:${next.path}`;
+      const oldPos = positions[oldKey];
+      if (oldPos) {
+        setPositions((prev) => {
+          const copy = { ...prev, [newKey]: oldPos };
+          delete copy[oldKey];
+          void kernel.vfs.writeFile(LAYOUT_PATH, JSON.stringify(copy, null, 2) + '\n', {
+            silent: true,
+          });
+          return copy;
+        });
+      }
+      setSelectedIds([newKey]);
+      kernel.notify('Renamed', `${target.name} → ${next.name}`, 'success');
+    } catch (err) {
+      kernel.notify('Rename failed', err instanceof Error ? err.message : String(err), 'error');
+    }
   };
 
   const openDesktopMenu = (e: React.MouseEvent) => {
@@ -367,6 +398,12 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         label: 'Cut',
         shortcut: 'Ctrl+X',
         onSelect: () => kernel.setClipboard('cut', [target.path]),
+      });
+      entries.push({
+        id: 'rename',
+        label: 'Rename',
+        shortcut: 'F2',
+        onSelect: () => setRenameModal({ node: target, value: target.name }),
       });
       entries.push({
         id: 'reveal',
@@ -541,6 +578,12 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         setSelectedIds([]);
         kernel.notify('Moved to Recycle Bin', `Moved ${selPaths.length} item${selPaths.length === 1 ? '' : 's'}.`, 'info');
       })();
+    } else if (e.key === 'F2' && selectedIds.length === 1) {
+      const selItem = items.find((it) => it.id === selectedIds[0] && it.kind === 'file' && it.node);
+      if (selItem?.node) {
+        e.preventDefault();
+        setRenameModal({ node: selItem.node, value: selItem.node.name });
+      }
     }
   };
 
@@ -770,6 +813,53 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
                 </button>
                 <button type="submit" className="btn btn--primary">
                   Create Folder
+                </button>
+              </div>
+            </form>
+          </div>,
+          document.body,
+        )}
+
+      {renameModal &&
+        createPortal(
+          <div className="modal-backdrop" onPointerDown={() => setRenameModal(null)}>
+            <form
+              className="akos-modal"
+              onPointerDown={(e) => e.stopPropagation()}
+              onSubmit={(e) => void confirmRename(e)}
+            >
+              <div className="akos-modal__head">
+                {renameModal.node.type === 'directory' ? (
+                  <FolderGraphic size={34} />
+                ) : (
+                  <span className="desktop-file-tile">
+                    <FileTypeIcon node={renameModal.node} size={22} />
+                  </span>
+                )}
+                <div>
+                  <h3>Rename</h3>
+                  <p>{renameModal.node.path}</p>
+                </div>
+              </div>
+              <input
+                type="text"
+                className="akos-modal__input"
+                value={renameModal.value}
+                onChange={(e) =>
+                  setRenameModal((prev) => (prev ? { ...prev, value: e.target.value } : null))
+                }
+                onFocus={(e) => e.currentTarget.select()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') setRenameModal(null);
+                }}
+                autoFocus
+              />
+              <div className="akos-modal__actions">
+                <button type="button" className="btn btn--ghost" onClick={() => setRenameModal(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn--primary">
+                  Rename
                 </button>
               </div>
             </form>

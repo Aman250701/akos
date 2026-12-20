@@ -33,11 +33,13 @@ interface SavedWindowRecord {
   state: WindowState['state'];
   snapZone: SnapZone;
   prevBounds: WindowBounds | null;
+  workspace?: number;
   launchArgs?: AppLaunchArgs;
   active?: boolean;
 }
 
 interface SavedSession {
+  activeWorkspace?: number;
   windows: SavedWindowRecord[];
 }
 
@@ -52,6 +54,7 @@ export interface KernelState {
   settings: OsSettings;
   windows: WindowState[];
   activeWindowId: string | null;
+  activeWorkspace: number;
   notifications: NotificationItem[];
   notificationHistory: NotificationItem[];
   clipboard: VfsClipboard | null;
@@ -81,6 +84,7 @@ export class AkosKernel {
     settings: { ...DEFAULT_SETTINGS },
     windows: [],
     activeWindowId: null,
+    activeWorkspace: 0,
     notifications: [],
     notificationHistory: [],
     clipboard: null,
@@ -127,6 +131,7 @@ export class AkosKernel {
     this.sessionSaveTimer = window.setTimeout(() => {
       this.sessionSaveTimer = null;
       const session: SavedSession = {
+        activeWorkspace: this.state.activeWorkspace,
         windows: [...this.state.windows]
           .sort((a, b) => a.zIndex - b.zIndex)
           .map((w) => ({
@@ -139,6 +144,7 @@ export class AkosKernel {
             state: w.state,
             snapZone: w.snapZone,
             prevBounds: w.prevBounds,
+            workspace: w.workspace,
             launchArgs: w.launchArgs,
             active: w.id === this.state.activeWindowId,
           })),
@@ -198,6 +204,7 @@ export class AkosKernel {
           state: rec.state ?? 'normal',
           snapZone: rec.snapZone ?? null,
           prevBounds: rec.prevBounds ?? null,
+          workspace: typeof rec.workspace === 'number' ? Math.max(0, Math.min(2, rec.workspace)) : 0,
           launchArgs: rec.launchArgs,
         });
         if (rec.active && rec.state !== 'minimized') nextActive = windowId;
@@ -210,7 +217,11 @@ export class AkosKernel {
             .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? null;
       }
 
-      this.setState({ windows: restored, activeWindowId: nextActive });
+      const restoredWs =
+        typeof parsed.activeWorkspace === 'number'
+          ? Math.max(0, Math.min(2, parsed.activeWorkspace))
+          : 0;
+      this.setState({ windows: restored, activeWindowId: nextActive, activeWorkspace: restoredWs });
       return true;
     } catch {
       return false;
@@ -380,6 +391,7 @@ export class AkosKernel {
       state: 'normal',
       snapZone: null,
       prevBounds: null,
+      workspace: this.state.activeWorkspace,
       launchArgs,
     };
 
@@ -417,10 +429,32 @@ export class AkosKernel {
     this.procs.setStatus(win.pid, 'running');
     this.setState({
       activeWindowId: windowId,
+      activeWorkspace: win.workspace,
       windows: this.state.windows.map((w) =>
         w.id === windowId
           ? { ...w, zIndex: nextZ, state: w.state === 'minimized' ? 'normal' : w.state }
           : w,
+      ),
+    });
+  };
+
+  switchWorkspace = (workspace: number): void => {
+    const clamped = Math.max(0, Math.min(2, workspace));
+    if (clamped === this.state.activeWorkspace) return;
+    const topWin = [...this.state.windows]
+      .filter((w) => w.workspace === clamped && w.state !== 'minimized')
+      .sort((a, b) => b.zIndex - a.zIndex)[0];
+    this.setState({
+      activeWorkspace: clamped,
+      activeWindowId: topWin?.id ?? null,
+    });
+  };
+
+  moveWindowToWorkspace = (windowId: string, workspace: number): void => {
+    const clamped = Math.max(0, Math.min(2, workspace));
+    this.setState({
+      windows: this.state.windows.map((w) =>
+        w.id === windowId ? { ...w, workspace: clamped } : w,
       ),
     });
   };

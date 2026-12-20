@@ -56,6 +56,7 @@ export interface WindowState extends WindowBounds {
   state: WindowDisplayState;
   snapZone: SnapZone;
   prevBounds: WindowBounds | null;
+  workspace: number;
   launchArgs?: AppLaunchArgs;
 }
 
