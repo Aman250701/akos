@@ -3,6 +3,7 @@ import { Minus, Square, Copy, X } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import type { SnapZone, WindowState } from '../kernel/types';
 import { AppIcon } from './AppIcon';
+import { WindowErrorBoundary } from './WindowErrorBoundary';
 
 const TOP_BAR_HEIGHT = 34;
 const DOCK_SAFE_BOTTOM = 78;
@@ -219,7 +220,14 @@ export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFr
         </div>
       </div>
 
-      <div className="window__content">{children}</div>
+      <div className="window__content">
+        <WindowErrorBoundary
+          windowTitle={win.title}
+          onClose={() => kernel.closeWindow(win.id)}
+        >
+          {children}
+        </WindowErrorBoundary>
+      </div>
 
       {!isMax &&
         RESIZE_DIRS.map((dir) => (
