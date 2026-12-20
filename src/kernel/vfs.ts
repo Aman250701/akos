@@ -1,0 +1,730 @@
+import type { TypedEventBus } from './eventBus';
+import type { KernelEventMap, MountEntry, VfsNode, VfsNodeType } from './types';
+
+const DB_NAME = 'akos_vfs_v1';
+const DB_VERSION = 1;
+const STORE_NAME = 'nodes';
+
+export interface VfsSnapshot {
+  version: number;
+  exportedAt: number;
+  nodes: VfsNode[];
+}
+
+export interface VfsUsage {
+  totalBytes: number;
+  fileCount: number;
+  dirCount: number;
+  quotaBytes: number;
+  driver: string;
+}
+
+export function normalizePath(input: string, cwd = '/'): string {
+  const raw = input.startsWith('/') ? input : `${cwd === '/' ? '' : cwd}/${input}`;
+  const parts = raw.split('/');
+  const stack: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      stack.pop();
+    } else {
+      stack.push(part);
+    }
+  }
+  return '/' + stack.join('/');
+}
+
+export function dirname(path: string): string {
+  const norm = normalizePath(path);
+  if (norm === '/') return '/';
+  const idx = norm.lastIndexOf('/');
+  return idx <= 0 ? '/' : norm.slice(0, idx);
+}
+
+export function basename(path: string): string {
+  const norm = normalizePath(path);
+  if (norm === '/') return '/';
+  const idx = norm.lastIndexOf('/');
+  return norm.slice(idx + 1);
+}
+
+export function joinPath(base: string, ...segments: string[]): string {
+  return normalizePath([base, ...segments].join('/'));
+}
+
+export function guessMimeType(path: string): string {
+  const lower = path.toLowerCase();
+  if (lower.endsWith('.md')) return 'text/markdown';
+  if (lower.endsWith('.txt') || lower.endsWith('.log')) return 'text/plain';
+  if (lower.endsWith('.json')) return 'application/json';
+  if (lower.endsWith('.js') || lower.endsWith('.mjs')) return 'text/javascript';
+  if (lower.endsWith('.ts') || lower.endsWith('.tsx')) return 'text/typescript';
+  if (lower.endsWith('.css')) return 'text/css';
+  if (lower.endsWith('.html')) return 'text/html';
+  if (lower.endsWith('.sh')) return 'application/x-sh';
+  if (lower.endsWith('.svg')) return 'image/svg+xml';
+  if (lower.endsWith('.png')) return 'image/png';
+  if (lower.endsWith('.jpg') || lower.endsWith('.jpeg')) return 'image/jpeg';
+  if (lower.endsWith('.webp')) return 'image/webp';
+  if (lower.endsWith('.gif')) return 'image/gif';
+  return 'text/plain';
+}
+
+export function formatBytes(bytes: number): string {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+function byteLength(str: string): number {
+  return new TextEncoder().encode(str).byteLength;
+}
+
+const SAMPLE_CARD_SVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 500">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a"/>
+      <stop offset="50%" stop-color="#1e293b"/>
+      <stop offset="100%" stop-color="#0b1120"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="25%" cy="30%" r="50%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="78%" cy="72%" r="50%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+  <rect width="800" height="500" fill="url(#bg)"/>
+  <rect width="800" height="500" fill="url(#glow1)"/>
+  <rect width="800" height="500" fill="url(#glow2)"/>
+  <path d="M0 360 Q200 290 400 345 T800 315 L800 500 L0 500 Z" fill="#0ea5e9" fill-opacity="0.16"/>
+  <path d="M0 405 Q220 350 460 395 T800 375 L800 500 L0 500 Z" fill="#6366f1" fill-opacity="0.22"/>
+  <circle cx="610" cy="145" r="54" fill="#e0f2fe" fill-opacity="0.88"/>
+  <text x="64" y="138" fill="#f8fafc" font-family="system-ui, sans-serif" font-size="56" font-weight="700" letter-spacing="-1">AKOS</text>
+  <text x="66" y="180" fill="#94a3b8" font-family="monospace" font-size="20">Horizon Artwork · /home/user/Pictures/horizon-card.svg</text>
+  <text x="66" y="214" fill="#38bdf8" font-family="monospace" font-size="16">Open in Canvas Studio to draw or save as PNG</text>
+</svg>`;
+
+function svgToDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+const DEFAULT_MOUNTS: MountEntry[] = [
+  {
+    mountPoint: '/',
+    fsType: 'akos-idbfs',
+    source: `IndexedDB::${DB_NAME}`,
+    status: 'mounted',
+    description: 'Persistent browser virtual filesystem with in-memory write-through cache.',
+  },
+  {
+    mountPoint: '/sys',
+    fsType: 'akos-sysfs',
+    source: 'kernel://state',
+    status: 'mounted',
+    description: 'Kernel descriptors, mount table, and runtime metadata.',
+  },
+  {
+    mountPoint: '/mnt/linux',
+    fsType: '9p-v86',
+    source: 'alpine-linux-wasm (Phase 3)',
+    status: 'planned',
+    description: 'Reserved 9P shared filesystem mount point for an optional v86 Alpine Linux guest.',
+  },
+];
+
+export class VirtualFileSystem {
+  private nodes = new Map<string, VfsNode>();
+  private db: IDBDatabase | null = null;
+  private driver: 'indexeddb' | 'memory' = 'memory';
+  private initialized = false;
+  private bus: TypedEventBus<KernelEventMap>;
+
+  constructor(bus: TypedEventBus<KernelEventMap>) {
+    this.bus = bus;
+  }
+
+  getDriverName(): string {
+    return this.driver === 'indexeddb' ? 'IndexedDB (Persistent)' : 'In-Memory Fallback';
+  }
+
+  getMounts(): MountEntry[] {
+    return DEFAULT_MOUNTS.map((m) => ({ ...m }));
+  }
+
+  async init(): Promise<void> {
+    if (this.initialized) return;
+    try {
+      this.db = await this.openDb();
+      this.driver = 'indexeddb';
+      const stored = await this.loadAllFromDb();
+      if (stored.length > 0) {
+        for (const node of stored) {
+          this.nodes.set(node.path, node);
+        }
+        // Ensure core directories exist even after partial restores
+        if (!this.nodes.has('/')) {
+          this.seedDefaults();
+          await this.persistAll();
+        }
+      } else {
+        this.seedDefaults();
+        await this.persistAll();
+      }
+    } catch {
+      this.driver = 'memory';
+      this.seedDefaults();
+    }
+    this.initialized = true;
+  }
+
+  private openDb(): Promise<IDBDatabase> {
+    return new Promise((resolve, reject) => {
+      if (typeof indexedDB === 'undefined') {
+        reject(new Error('IndexedDB unavailable'));
+        return;
+      }
+      const req = indexedDB.open(DB_NAME, DB_VERSION);
+      req.onupgradeneeded = () => {
+        const db = req.result;
+        if (!db.objectStoreNames.contains(STORE_NAME)) {
+          db.createObjectStore(STORE_NAME, { keyPath: 'path' });
+        }
+      };
+      req.onsuccess = () => resolve(req.result);
+      req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
+    });
+  }
+
+  private loadAllFromDb(): Promise<VfsNode[]> {
+    return new Promise((resolve, reject) => {
+      if (!this.db) {
+        resolve([]);
+        return;
+      }
+      const tx = this.db.transaction(STORE_NAME, 'readonly');
+      const store = tx.objectStore(STORE_NAME);
+      const req = store.getAll();
+      req.onsuccess = () => resolve((req.result as VfsNode[]) ?? []);
+      req.onerror = () => reject(req.error ?? new Error('Failed to load VFS'));
+    });
+  }
+
+  private async persistNode(node: VfsNode): Promise<void> {
+    if (!this.db) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db!.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).put(node);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  private async removeNodeFromDb(path: string): Promise<void> {
+    if (!this.db) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db!.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).delete(path);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  private async persistAll(): Promise<void> {
+    if (!this.db) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = this.db!.transaction(STORE_NAME, 'readwrite');
+      const store = tx.objectStore(STORE_NAME);
+      store.clear();
+      for (const node of this.nodes.values()) {
+        store.put(node);
+      }
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  private makeNode(
+    path: string,
+    type: VfsNodeType,
+    content?: string,
+    mimeType?: string,
+  ): VfsNode {
+    const now = Date.now();
+    const norm = normalizePath(path);
+    const body = type === 'file' ? content ?? '' : undefined;
+    return {
+      path: norm,
+      name: basename(norm),
+      type,
+      parentPath: norm === '/' ? null : dirname(norm),
+      size: body !== undefined ? byteLength(body) : 0,
+      mimeType: type === 'directory' ? 'inode/directory' : mimeType ?? guessMimeType(norm),
+      content: body,
+      createdAt: now,
+      updatedAt: now,
+      mode: type === 'directory' ? 'drwxr-xr-x' : '-rw-r--r--',
+    };
+  }
+
+  private seedDefaults(): void {
+    this.nodes.clear();
+    const dirs = [
+      '/',
+      '/bin',
+      '/etc',
+      '/etc/akos',
+      '/home',
+      '/home/user',
+      '/home/user/Desktop',
+      '/home/user/Documents',
+      '/home/user/Documents/projects',
+      '/home/user/Downloads',
+      '/home/user/Pictures',
+      '/mnt',
+      '/mnt/linux',
+      '/sys',
+      '/tmp',
+    ];
+    for (const dir of dirs) {
+      this.nodes.set(dir, this.makeNode(dir, 'directory'));
+    }
+
+    const files: Array<{ path: string; content: string; mime?: string }> = [
+      {
+        path: '/home/user/Desktop/Welcome.md',
+        content: `# Welcome to AKOS
+
+You are running **AKOS v0.1.0**, a browser-native operating system with a hybrid microkernel design.
+
+## Try These Right Now
+- **File Explorer**: Drag real files from your PC straight into any folder.
+- **Terminal**: Run \`neofetch\`, \`tree /home/user\`, \`ps\`, or \`cat Welcome.md | grep AKOS\`.
+- **Notes & Code**: Edit this file and hit **Ctrl+S** — changes persist in IndexedDB across refreshes.
+- **Canvas Studio**: Open \`/home/user/Pictures/horizon-card.svg\` or sketch and export a PNG.
+- **Spotlight Launcher**: Press **Alt+Space** or **Ctrl+K** to search apps and files.
+- **Window Snapping**: Drag any window to the left, right, or top edge of the screen.
+
+## Keyboard Shortcuts
+| Shortcut | Action |
+| --- | --- |
+| \`Alt + Space\` / \`Ctrl + K\` | Open Launcher |
+| \`Ctrl + Alt + T\` | Open Terminal |
+| \`Alt + Tab\` | Cycle Windows |
+| \`Ctrl + S\` | Save file in Editor |
+`,
+      },
+      {
+        path: '/home/user/Desktop/Roadmap.txt',
+        content: `AKOS Development Roadmap
+========================
+
+[x] Phase 1 — Core Shell & Window Manager
+    - Boot sequence with live kernel init logs
+    - Drag, 8-way resize, edge snap, maximize/minimize, z-index focus
+    - Floating dock, Spotlight launcher, notifications, dark/light themes
+
+[x] Phase 2 — Persistent VFS & Built-in Apps
+    - IndexedDB-backed virtual filesystem with JSON export/reset
+    - File Explorer with host drag-and-drop import
+    - POSIX-inspired Terminal shell (pipes, redirects, history, tab-complete)
+    - Notes & Code Editor (live Markdown preview), Canvas Studio, Calc, Tasks, Settings
+
+[ ] Phase 3 — Real Linux Subsystem (v86 / WASM)
+    - Mount Alpine Linux x86 image via v86 in Terminal subsystem tab
+    - Snapshot boot (~1-2s) with COOP/COEP SharedArrayBuffer already configured
+    - Bridge AKOS VFS <-> Linux guest over 9P at /mnt/linux
+`,
+      },
+      {
+        path: '/home/user/Documents/AKOS Architecture.md',
+        content: `# AKOS Architecture Overview
+
+\`\`\`
++-----------------------------------------------------------+
+|                       Desktop Shell                       |
+|  BootScreen · WindowManager · Dock · Launcher · Toasts    |
++-----------------------------------------------------------+
+|                        Built-in Apps                      |
+|  Explorer · Terminal · Editor · Paint · Calc · Tasks      |
++-----------------------------------------------------------+
+|                        AKOS Kernel                        |
+|  TypedEventBus (IPC) · ProcessManager · AppRegistry       |
++-----------------------------------------------------------+
+|                  Virtual File System (VFS)                |
+|  /           -> IndexedDB (persistent write-through)      |
+|  /sys        -> Kernel virtual descriptors                |
+|  /mnt/linux  -> Reserved 9P bridge for v86 Alpine guest   |
++-----------------------------------------------------------+
+\`\`\`
+
+Why Hybrid instead of pure Linux-in-WASM?
+- **Instant boot** (<1s) and smooth 60fps desktop interactions
+- **Real OS design** under your control (window manager, IPC, VFS, PIDs)
+- **Clean upgrade path** to real Linux compute when Phase 3 mounts \`/mnt/linux\`
+`,
+      },
+      {
+        path: '/home/user/Documents/notes.txt',
+        content: `Quick scratchpad inside /home/user/Documents/notes.txt.
+Everything here is persisted in your browser's IndexedDB store.
+Try running in Terminal:
+  grep -n IndexedDB ~/Documents/notes.txt
+`,
+      },
+      {
+        path: '/home/user/Documents/projects/hello.js',
+        content: `// Sample script inside AKOS VFS
+function greet(name = "AKOS") {
+  return \`Hello from \${name}!\`;
+}
+
+console.log(greet());
+`,
+      },
+      {
+        path: '/home/user/Pictures/horizon-card.svg',
+        content: svgToDataUrl(SAMPLE_CARD_SVG),
+        mime: 'image/svg+xml',
+      },
+      {
+        path: '/etc/hostname',
+        content: 'akos-web\n',
+      },
+      {
+        path: '/etc/os-release',
+        content: `NAME="AKOS"
+VERSION="0.1.0"
+ID=akos
+PRETTY_NAME="AKOS 0.1.0 (Browser Microkernel)"
+HOME_URL="https://localhost:5173"
+KERNEL_ARCH="web-x86_64"
+`,
+      },
+      {
+        path: '/bin/README.txt',
+        content: `AKOS built-in shell commands are implemented in src/kernel/shell.ts.
+Type 'help' inside Terminal for the complete command reference.
+`,
+      },
+      {
+        path: '/sys/mounts.json',
+        content: JSON.stringify(DEFAULT_MOUNTS, null, 2) + '\n',
+      },
+      {
+        path: '/mnt/linux/README.txt',
+        content: `Mount Point: /mnt/linux (planned: 9p-v86)
+
+This directory is reserved for the Phase 3 Alpine Linux WASM subsystem.
+Vite dev & preview servers already send COOP/COEP headers so SharedArrayBuffer
+is available when you attach a v86 image and 9P bridge.
+`,
+      },
+    ];
+
+    for (const file of files) {
+      this.nodes.set(file.path, this.makeNode(file.path, 'file', file.content, file.mime));
+    }
+  }
+
+  stat(path: string, cwd = '/'): VfsNode | null {
+    const norm = normalizePath(path, cwd);
+    const node = this.nodes.get(norm);
+    return node ? { ...node } : null;
+  }
+
+  exists(path: string, cwd = '/'): boolean {
+    return this.nodes.has(normalizePath(path, cwd));
+  }
+
+  readdir(path: string, cwd = '/'): VfsNode[] {
+    const norm = normalizePath(path, cwd);
+    const dir = this.nodes.get(norm);
+    if (!dir || dir.type !== 'directory') {
+      throw new Error(`Not a directory: ${norm}`);
+    }
+    const items: VfsNode[] = [];
+    for (const node of this.nodes.values()) {
+      if (node.parentPath === norm) {
+        items.push({ ...node });
+      }
+    }
+    return items.sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+      return a.name.localeCompare(b.name);
+    });
+  }
+
+  readFile(path: string, cwd = '/'): string {
+    const norm = normalizePath(path, cwd);
+    const node = this.nodes.get(norm);
+    if (!node) throw new Error(`No such file: ${norm}`);
+    if (node.type !== 'file') throw new Error(`Is a directory: ${norm}`);
+    return node.content ?? '';
+  }
+
+  async writeFile(
+    path: string,
+    content: string,
+    options?: { cwd?: string; mimeType?: string; silent?: boolean },
+  ): Promise<VfsNode> {
+    const norm = normalizePath(path, options?.cwd ?? '/');
+    const parent = dirname(norm);
+    if (!this.nodes.has(parent)) {
+      await this.mkdir(parent, true);
+    }
+    const parentNode = this.nodes.get(parent);
+    if (!parentNode || parentNode.type !== 'directory') {
+      throw new Error(`Parent is not a directory: ${parent}`);
+    }
+
+    const existing = this.nodes.get(norm);
+    if (existing && existing.type === 'directory') {
+      throw new Error(`Is a directory: ${norm}`);
+    }
+
+    const now = Date.now();
+    const node: VfsNode = existing
+      ? {
+          ...existing,
+          content,
+          size: byteLength(content),
+          mimeType: options?.mimeType ?? existing.mimeType,
+          updatedAt: now,
+        }
+      : this.makeNode(norm, 'file', content, options?.mimeType);
+
+    this.nodes.set(norm, node);
+    await this.persistNode(node);
+    if (!options?.silent) {
+      this.bus.emit('vfs:change', { path: norm, op: 'write' });
+    }
+    return { ...node };
+  }
+
+  async appendFile(path: string, content: string, cwd = '/'): Promise<VfsNode> {
+    const norm = normalizePath(path, cwd);
+    const existing = this.nodes.get(norm);
+    if (existing && existing.type === 'directory') {
+      throw new Error(`Is a directory: ${norm}`);
+    }
+    const nextContent = (existing?.content ?? '') + content;
+    return this.writeFile(norm, nextContent);
+  }
+
+  async mkdir(path: string, recursive = false, cwd = '/'): Promise<VfsNode> {
+    const norm = normalizePath(path, cwd);
+    if (this.nodes.has(norm)) {
+      const existing = this.nodes.get(norm)!;
+      if (existing.type === 'directory') {
+        if (recursive) return { ...existing };
+        throw new Error(`Directory already exists: ${norm}`);
+      }
+      throw new Error(`File exists: ${norm}`);
+    }
+
+    const parent = dirname(norm);
+    if (!this.nodes.has(parent)) {
+      if (!recursive) throw new Error(`Parent directory does not exist: ${parent}`);
+      await this.mkdir(parent, true);
+    }
+
+    const node = this.makeNode(norm, 'directory');
+    this.nodes.set(norm, node);
+    await this.persistNode(node);
+    this.bus.emit('vfs:change', { path: norm, op: 'mkdir' });
+    return { ...node };
+  }
+
+  async delete(path: string, recursive = false, cwd = '/'): Promise<void> {
+    const norm = normalizePath(path, cwd);
+    if (norm === '/') throw new Error('Cannot remove root directory /');
+    const node = this.nodes.get(norm);
+    if (!node) throw new Error(`No such file or directory: ${norm}`);
+
+    if (node.type === 'directory') {
+      const prefix = `${norm}/`;
+      const descendants = [...this.nodes.keys()].filter((k) => k.startsWith(prefix));
+      if (descendants.length > 0 && !recursive) {
+        throw new Error(`Directory not empty: ${norm}`);
+      }
+      for (const d of descendants) {
+        this.nodes.delete(d);
+        await this.removeNodeFromDb(d);
+      }
+    }
+
+    this.nodes.delete(norm);
+    await this.removeNodeFromDb(norm);
+    this.bus.emit('vfs:change', { path: norm, op: 'delete' });
+  }
+
+  async rename(srcPath: string, dstPath: string, cwd = '/'): Promise<VfsNode> {
+    const src = normalizePath(srcPath, cwd);
+    const dstRaw = normalizePath(dstPath, cwd);
+    if (src === '/') throw new Error('Cannot move root directory /');
+    const node = this.nodes.get(src);
+    if (!node) throw new Error(`No such file or directory: ${src}`);
+
+    const existingDst = this.nodes.get(dstRaw);
+    const dst =
+      existingDst && existingDst.type === 'directory' ? joinPath(dstRaw, basename(src)) : dstRaw;
+
+    if (src === dst) return { ...node };
+    if (dst.startsWith(`${src}/`)) {
+      throw new Error('Cannot move a directory into itself');
+    }
+
+    const parent = dirname(dst);
+    const parentNode = this.nodes.get(parent);
+    if (!parentNode || parentNode.type !== 'directory') {
+      throw new Error(`Destination parent not found: ${parent}`);
+    }
+
+    const now = Date.now();
+    const entriesToMove: Array<[string, VfsNode]> = [];
+    if (node.type === 'directory') {
+      const prefix = `${src}/`;
+      for (const [key, val] of this.nodes.entries()) {
+        if (key === src || key.startsWith(prefix)) {
+          entriesToMove.push([key, val]);
+        }
+      }
+    } else {
+      entriesToMove.push([src, node]);
+    }
+
+    for (const [oldPath, oldNode] of entriesToMove) {
+      const nextPath = oldPath === src ? dst : dst + oldPath.slice(src.length);
+      this.nodes.delete(oldPath);
+      await this.removeNodeFromDb(oldPath);
+      const moved: VfsNode = {
+        ...oldNode,
+        path: nextPath,
+        name: basename(nextPath),
+        parentPath: nextPath === '/' ? null : dirname(nextPath),
+        updatedAt: now,
+      };
+      this.nodes.set(nextPath, moved);
+      await this.persistNode(moved);
+    }
+
+    this.bus.emit('vfs:change', { path: dst, op: 'rename' });
+    return { ...this.nodes.get(dst)! };
+  }
+
+  async copy(srcPath: string, dstPath: string, cwd = '/'): Promise<VfsNode> {
+    const src = normalizePath(srcPath, cwd);
+    const dstRaw = normalizePath(dstPath, cwd);
+    const node = this.nodes.get(src);
+    if (!node) throw new Error(`No such file or directory: ${src}`);
+
+    const existingDst = this.nodes.get(dstRaw);
+    const dst =
+      existingDst && existingDst.type === 'directory' ? joinPath(dstRaw, basename(src)) : dstRaw;
+
+    if (node.type === 'file') {
+      return this.writeFile(dst, node.content ?? '', { mimeType: node.mimeType });
+    }
+
+    if (dst === src || dst.startsWith(`${src}/`)) {
+      throw new Error('Cannot copy a directory into itself');
+    }
+
+    await this.mkdir(dst, true);
+    const prefix = `${src}/`;
+    const children = [...this.nodes.values()]
+      .filter((n) => n.path.startsWith(prefix))
+      .sort((a, b) => a.path.length - b.path.length);
+
+    for (const child of children) {
+      const target = dst + child.path.slice(src.length);
+      if (child.type === 'directory') {
+        await this.mkdir(target, true);
+      } else {
+        await this.writeFile(target, child.content ?? '', {
+          mimeType: child.mimeType,
+          silent: true,
+        });
+      }
+    }
+
+    this.bus.emit('vfs:change', { path: dst, op: 'copy' });
+    return { ...this.nodes.get(dst)! };
+  }
+
+  walk(rootPath = '/'): VfsNode[] {
+    const norm = normalizePath(rootPath);
+    const root = this.nodes.get(norm);
+    if (!root) return [];
+    const prefix = norm === '/' ? '/' : `${norm}/`;
+    return [...this.nodes.values()]
+      .filter((n) => n.path === norm || n.path.startsWith(prefix))
+      .sort((a, b) => a.path.localeCompare(b.path))
+      .map((n) => ({ ...n }));
+  }
+
+  search(query: string, rootPath = '/'): VfsNode[] {
+    const q = query.trim().toLowerCase();
+    if (!q) return [];
+    return this.walk(rootPath).filter(
+      (node) => node.path !== '/' && node.name.toLowerCase().includes(q),
+    );
+  }
+
+  getUsage(): VfsUsage {
+    let totalBytes = 0;
+    let fileCount = 0;
+    let dirCount = 0;
+    for (const node of this.nodes.values()) {
+      if (node.type === 'directory') {
+        dirCount += 1;
+      } else {
+        fileCount += 1;
+        totalBytes += node.size;
+      }
+    }
+    return {
+      totalBytes,
+      fileCount,
+      dirCount,
+      quotaBytes: 50 * 1024 * 1024, // 50 MB soft display quota for VFS
+      driver: this.getDriverName(),
+    };
+  }
+
+  exportSnapshot(): VfsSnapshot {
+    return {
+      version: 1,
+      exportedAt: Date.now(),
+      nodes: [...this.nodes.values()].map((n) => ({ ...n })),
+    };
+  }
+
+  async importSnapshot(snapshot: VfsSnapshot): Promise<void> {
+    if (!snapshot || !Array.isArray(snapshot.nodes) || snapshot.nodes.length === 0) {
+      throw new Error('Invalid AKOS VFS backup file');
+    }
+    this.nodes.clear();
+    for (const node of snapshot.nodes) {
+      if (node && typeof node.path === 'string' && (node.type === 'file' || node.type === 'directory')) {
+        const norm = normalizePath(node.path);
+        this.nodes.set(norm, { ...node, path: norm });
+      }
+    }
+    if (!this.nodes.has('/')) {
+      this.nodes.set('/', this.makeNode('/', 'directory'));
+    }
+    await this.persistAll();
+    this.bus.emit('vfs:change', { path: '/', op: 'reset' });
+  }
+
+  async reset(): Promise<void> {
+    this.seedDefaults();
+    await this.persistAll();
+    this.bus.emit('vfs:change', { path: '/', op: 'reset' });
+  }
+}

@@ -1,0 +1,374 @@
+import { useRef, useState } from 'react';
+import {
+  Cpu,
+  Download,
+  HardDrive,
+  Monitor,
+  Palette,
+  RotateCcw,
+  Upload,
+} from 'lucide-react';
+import { kernel } from '../kernel/kernel';
+import { ACCENTS, WALLPAPERS } from '../kernel/theme';
+import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
+import { formatBytes, type VfsSnapshot } from '../kernel/vfs';
+
+interface SettingsProps {
+  settings: OsSettings;
+  vfsVersion: number;
+  initialSection?: string;
+}
+
+type Section = 'appearance' | 'desktop' | 'storage' | 'system';
+
+export function Settings({ settings, vfsVersion, initialSection }: SettingsProps) {
+  const [section, setSection] = useState<Section>(
+    initialSection === 'system' || initialSection === 'storage' || initialSection === 'desktop'
+      ? initialSection
+      : 'appearance',
+  );
+  const [userDraft, setUserDraft] = useState(settings.username);
+  const [hostDraft, setHostDraft] = useState(settings.hostname);
+  const importRef = useRef<HTMLInputElement>(null);
+
+  void vfsVersion;
+  const usage = kernel.vfs.getUsage();
+  const pct = Math.min(100, Math.max(1, Math.round((usage.totalBytes / usage.quotaBytes) * 100)));
+
+  const handleImport = async (file: File) => {
+    try {
+      const text = await file.text();
+      const parsed = JSON.parse(text) as VfsSnapshot;
+      await kernel.vfs.importSnapshot(parsed);
+      kernel.notify('Backup restored', `Imported ${parsed.nodes.length} VFS nodes.`, 'success', 'settings');
+    } catch (err) {
+      kernel.notify('Import failed', err instanceof Error ? err.message : String(err), 'error', 'settings');
+    }
+  };
+
+  return (
+    <div className="settings">
+      <aside className="settings__nav">
+        {(
+          [
+            ['appearance', 'Appearance', Palette],
+            ['desktop', 'Desktop', Monitor],
+            ['storage', 'Storage', HardDrive],
+            ['system', 'Kernel & Linux', Cpu],
+          ] as const
+        ).map(([id, label, Icon]) => (
+          <button
+            key={id}
+            type="button"
+            className={`explorer__place ${section === id ? 'explorer__place--active' : ''}`}
+            onClick={() => setSection(id)}
+          >
+            <Icon size={15} />
+            <span>{label}</span>
+          </button>
+        ))}
+      </aside>
+
+      <div className="settings__content">
+        {section === 'appearance' && (
+          <div className="settings__section">
+            <h2>Appearance</h2>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Color Mode</div>
+                <div className="setting-row__desc">Switch between dark obsidian and daylight glass.</div>
+              </div>
+              <div className="seg-toggle">
+                <button
+                  type="button"
+                  className={settings.theme === 'dark' ? 'active' : ''}
+                  onClick={() => void kernel.updateSettings({ theme: 'dark' })}
+                >
+                  Dark
+                </button>
+                <button
+                  type="button"
+                  className={settings.theme === 'light' ? 'active' : ''}
+                  onClick={() => void kernel.updateSettings({ theme: 'light' })}
+                >
+                  Light
+                </button>
+              </div>
+            </div>
+
+            <div className="setting-block">
+              <div className="setting-row__title">Accent Color</div>
+              <div className="accent-grid">
+                {(Object.keys(ACCENTS) as AccentId[]).map((id) => {
+                  const preset = ACCENTS[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`accent-chip ${settings.accent === id ? 'active' : ''}`}
+                      onClick={() => void kernel.updateSettings({ accent: id })}
+                    >
+                      <span className="accent-chip__dot" style={{ background: preset.primary }} />
+                      <span>{preset.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="setting-block">
+              <div className="setting-row__title">Wallpaper</div>
+              <div className="wallpaper-grid">
+                {(Object.keys(WALLPAPERS) as WallpaperId[]).map((id) => {
+                  const wp = WALLPAPERS[id];
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      className={`wp-card ${settings.wallpaper === id ? 'active' : ''}`}
+                      onClick={() =>
+                        void kernel.updateSettings({
+                          wallpaper: id,
+                          theme: wp.recommendedTheme,
+                        })
+                      }
+                    >
+                      <div className="wp-card__preview" style={{ background: wp.background }} />
+                      <div className="wp-card__label">{wp.label}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Glass Blur</div>
+                <div className="setting-row__desc">Enable translucent backdrop blur on shell surfaces.</div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${settings.glassBlur ? 'on' : ''}`}
+                onClick={() => void kernel.updateSettings({ glassBlur: !settings.glassBlur })}
+                aria-pressed={settings.glassBlur}
+              >
+                <span />
+              </button>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Dock Size</div>
+                <div className="setting-row__desc">Scale the bottom application dock.</div>
+              </div>
+              <div className="seg-toggle">
+                {(['compact', 'normal', 'large'] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    className={settings.dockSize === sz ? 'active' : ''}
+                    onClick={() => void kernel.updateSettings({ dockSize: sz })}
+                  >
+                    {sz}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {section === 'desktop' && (
+          <div className="settings__section">
+            <h2>Desktop &amp; Identity</h2>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Show Desktop Icons</div>
+                <div className="setting-row__desc">Display app shortcuts and /home/user/Desktop files.</div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${settings.showDesktopIcons ? 'on' : ''}`}
+                onClick={() =>
+                  void kernel.updateSettings({ showDesktopIcons: !settings.showDesktopIcons })
+                }
+                aria-pressed={settings.showDesktopIcons}
+              >
+                <span />
+              </button>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Show Seconds in Clock</div>
+                <div className="setting-row__desc">Display live seconds in the top status bar.</div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${settings.showClockSeconds ? 'on' : ''}`}
+                onClick={() =>
+                  void kernel.updateSettings({ showClockSeconds: !settings.showClockSeconds })
+                }
+                aria-pressed={settings.showClockSeconds}
+              >
+                <span />
+              </button>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Boot Sequence Animation</div>
+                <div className="setting-row__desc">Show kernel init logs during startup.</div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${settings.bootAnimation ? 'on' : ''}`}
+                onClick={() =>
+                  void kernel.updateSettings({ bootAnimation: !settings.bootAnimation })
+                }
+                aria-pressed={settings.bootAnimation}
+              >
+                <span />
+              </button>
+            </div>
+
+            <form
+              className="identity-form"
+              onSubmit={(e) => {
+                e.preventDefault();
+                const username = userDraft.trim() || 'user';
+                const hostname = hostDraft.trim() || 'akos-web';
+                void kernel.updateSettings({ username, hostname }).then(() => {
+                  kernel.notify('Identity updated', `Now ${username}@${hostname}`, 'success', 'settings');
+                });
+              }}
+            >
+              <label>
+                <span>Username</span>
+                <input value={userDraft} onChange={(e) => setUserDraft(e.target.value)} />
+              </label>
+              <label>
+                <span>Hostname</span>
+                <input value={hostDraft} onChange={(e) => setHostDraft(e.target.value)} />
+              </label>
+              <button type="submit" className="btn btn--primary">
+                Save Identity
+              </button>
+            </form>
+          </div>
+        )}
+
+        {section === 'storage' && (
+          <div className="settings__section">
+            <h2>Persistent Storage (VFS)</h2>
+
+            <div className="perf-card">
+              <div className="perf-card__head">
+                <span className="perf-card__label">{usage.driver}</span>
+                <span className="mono small">
+                  {formatBytes(usage.totalBytes)} / {formatBytes(usage.quotaBytes)}
+                </span>
+              </div>
+              <div className="meter">
+                <div className="meter__fill" style={{ width: `${pct}%` }} />
+              </div>
+              <div className="perf-card__meta">
+                {usage.fileCount} files · {usage.dirCount} directories persisted in IndexedDB
+              </div>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Export VFS Backup</div>
+                <div className="setting-row__desc">Download every file and directory as a JSON snapshot.</div>
+              </div>
+              <button type="button" className="btn btn--ghost" onClick={kernel.exportVfsBackup}>
+                <Download size={14} />
+                <span>Export</span>
+              </button>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Restore VFS Backup</div>
+                <div className="setting-row__desc">Replace current VFS contents from a previous JSON backup.</div>
+              </div>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => importRef.current?.click()}
+              >
+                <Upload size={14} />
+                <span>Import</span>
+              </button>
+              <input
+                ref={importRef}
+                type="file"
+                accept="application/json"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleImport(f);
+                  e.target.value = '';
+                }}
+              />
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Factory Reset</div>
+                <div className="setting-row__desc">Reset AKOS files and settings back to initial defaults.</div>
+              </div>
+              <button
+                type="button"
+                className="btn btn--danger"
+                onClick={() => void kernel.resetSystem()}
+              >
+                <RotateCcw size={14} />
+                <span>Reset AKOS</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {section === 'system' && (
+          <div className="settings__section">
+            <h2>Kernel &amp; Linux Subsystem</h2>
+            <div className="info-grid">
+              <div className="info-tile">
+                <span className="info-tile__label">OS Version</span>
+                <span className="info-tile__val">AKOS 0.1.0</span>
+              </div>
+              <div className="info-tile">
+                <span className="info-tile__label">Architecture</span>
+                <span className="info-tile__val mono">web-x86_64</span>
+              </div>
+              <div className="info-tile">
+                <span className="info-tile__label">SharedArrayBuffer</span>
+                <span className="info-tile__val">
+                  {typeof SharedArrayBuffer !== 'undefined' ? 'Available' : 'Unavailable'}
+                </span>
+              </div>
+              <div className="info-tile">
+                <span className="info-tile__label">Linux Guest Slot</span>
+                <span className="info-tile__val">/mnt/linux (9p-v86)</span>
+              </div>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Replay Boot Sequence</div>
+                <div className="setting-row__desc">Re-run the kernel startup screen without losing files.</div>
+              </div>
+              <button type="button" className="btn btn--primary" onClick={kernel.replayBoot}>
+                <RotateCcw size={14} />
+                <span>Reboot</span>
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

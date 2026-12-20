@@ -1,0 +1,494 @@
+import { APP_MANIFESTS, getAppManifest, resolveAppForFile } from './appRegistry';
+import { TypedEventBus } from './eventBus';
+import { ProcessManager } from './processManager';
+import { applyThemeToDocument, DEFAULT_SETTINGS } from './theme';
+import type {
+  AppId,
+  AppLaunchArgs,
+  BootLogLine,
+  KernelEventMap,
+  NotificationItem,
+  NotificationLevel,
+  OsSettings,
+  SnapZone,
+  WindowBounds,
+  WindowState,
+} from './types';
+import { VirtualFileSystem, basename } from './vfs';
+
+const SETTINGS_PATH = '/etc/akos/settings.json';
+const TOP_BAR_HEIGHT = 34;
+const DOCK_SAFE_HEIGHT = 78;
+
+export interface KernelState {
+  booted: boolean;
+  bootLogs: BootLogLine[];
+  settings: OsSettings;
+  windows: WindowState[];
+  activeWindowId: string | null;
+  notifications: NotificationItem[];
+  vfsVersion: number;
+  procVersion: number;
+  bootTime: number;
+}
+
+type Subscriber = () => void;
+
+export class AkosKernel {
+  readonly bus = new TypedEventBus<KernelEventMap>();
+  readonly vfs = new VirtualFileSystem(this.bus);
+  readonly procs = new ProcessManager(this.bus);
+
+  private subscribers = new Set<Subscriber>();
+  private zCounter = 10;
+  private winCounter = 1;
+  private telemetryTimer: number | null = null;
+  private bootStarted = false;
+
+  private state: KernelState = {
+    booted: false,
+    bootLogs: [],
+    settings: { ...DEFAULT_SETTINGS },
+    windows: [],
+    activeWindowId: null,
+    notifications: [],
+    vfsVersion: 0,
+    procVersion: 0,
+    bootTime: Date.now(),
+  };
+
+  constructor() {
+    this.bus.on('vfs:change', () => {
+      this.setState({ vfsVersion: this.state.vfsVersion + 1 });
+    });
+    this.bus.on('proc:change', () => {
+      this.setState({ procVersion: this.state.procVersion + 1 });
+    });
+  }
+
+  subscribe = (cb: Subscriber): (() => void) => {
+    this.subscribers.add(cb);
+    return () => {
+      this.subscribers.delete(cb);
+    };
+  };
+
+  getSnapshot = (): KernelState => this.state;
+
+  private setState(partial: Partial<KernelState>): void {
+    this.state = { ...this.state, ...partial };
+    for (const cb of this.subscribers) cb();
+  }
+
+  private pushBootLog(tag: string, message: string, status: 'ok' | 'info' = 'ok'): void {
+    const elapsed = ((Date.now() - this.state.bootTime) / 1000).toFixed(3).padStart(6, '0');
+    this.setState({
+      bootLogs: [...this.state.bootLogs, { ts: elapsed, tag, message, status }],
+    });
+  }
+
+  async boot(): Promise<void> {
+    if (this.bootStarted) return;
+    this.bootStarted = true;
+    this.setState({ booted: false, bootLogs: [], bootTime: Date.now() });
+
+    this.pushBootLog('kernel', 'AKOS v0.1.0 (web-x86_64) initializing microkernel...', 'info');
+    await this.delay(140);
+
+    await this.vfs.init();
+    this.pushBootLog('vfs', `Mounted / via ${this.vfs.getDriverName()}`, 'ok');
+    await this.delay(140);
+
+    let loadedSettings: OsSettings = { ...DEFAULT_SETTINGS };
+    try {
+      if (this.vfs.exists(SETTINGS_PATH)) {
+        const parsed = JSON.parse(this.vfs.readFile(SETTINGS_PATH)) as Partial<OsSettings>;
+        loadedSettings = { ...DEFAULT_SETTINGS, ...parsed };
+      } else {
+        await this.vfs.writeFile(SETTINGS_PATH, JSON.stringify(loadedSettings, null, 2) + '\n', {
+          silent: true,
+        });
+      }
+    } catch {
+      loadedSettings = { ...DEFAULT_SETTINGS };
+    }
+    applyThemeToDocument(loadedSettings);
+    this.setState({ settings: loadedSettings });
+    this.pushBootLog('prefs', `Loaded profile ${loadedSettings.username}@${loadedSettings.hostname}`, 'ok');
+    await this.delay(130);
+
+    this.pushBootLog('ipc', 'Typed event bus ready (akos-ipcd pid 4)', 'ok');
+    await this.delay(120);
+
+    this.pushBootLog('apps', `Registered ${APP_MANIFESTS.length} built-in desktop applications`, 'ok');
+    await this.delay(120);
+
+    const coi = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
+    this.pushBootLog(
+      'linux',
+      coi
+        ? 'SharedArrayBuffer active — /mnt/linux ready for v86 Phase 3'
+        : 'COOP/COEP inactive — /mnt/linux adapter running in stub mode',
+      'info',
+    );
+    await this.delay(loadedSettings.bootAnimation ? 280 : 60);
+
+    this.pushBootLog('wm', 'Desktop compositor started — welcome to AKOS', 'ok');
+
+    if (this.telemetryTimer === null) {
+      this.telemetryTimer = window.setInterval(() => {
+        this.procs.tickTelemetry(this.state.activeWindowId);
+      }, 2200);
+    }
+
+    if (loadedSettings.bootAnimation) {
+      await this.delay(240);
+    }
+    this.finishBoot();
+  }
+
+  finishBoot = (): void => {
+    if (this.state.booted) return;
+    this.setState({ booted: true });
+    if (this.state.windows.length === 0) {
+      // Launch Welcome in Editor on first view for immediate discovery
+      this.openApp('editor', { filePath: '/home/user/Desktop/Welcome.md' });
+    }
+  };
+
+  replayBoot = (): void => {
+    this.bootStarted = false;
+    void this.boot();
+  };
+
+  private delay(ms: number): Promise<void> {
+    return new Promise((resolve) => window.setTimeout(resolve, ms));
+  }
+
+  openApp = (appId: AppId, launchArgs?: AppLaunchArgs): WindowState => {
+    const manifest = getAppManifest(appId);
+
+    if (manifest.singleton) {
+      const existing = this.state.windows.find((w) => w.appId === appId);
+      if (existing) {
+        this.focusWindow(existing.id);
+        if (launchArgs) {
+          this.setState({
+            windows: this.state.windows.map((w) =>
+              w.id === existing.id ? { ...w, launchArgs } : w,
+            ),
+          });
+        }
+        return existing;
+      }
+    }
+
+    const vw = window.innerWidth;
+    const vh = Math.max(420, window.innerHeight - TOP_BAR_HEIGHT - DOCK_SAFE_HEIGHT);
+    const width = Math.min(manifest.defaultSize.width, Math.max(manifest.minSize.width, vw - 64));
+    const height = Math.min(manifest.defaultSize.height, Math.max(manifest.minSize.height, vh - 32));
+    const cascade = (this.state.windows.length % 7) * 28;
+    const iconMargin = vw >= 900 ? 116 : 16;
+    const x = Math.max(
+      iconMargin,
+      Math.min(vw - width - 16, Math.round((vw - width) / 2 + 28 + cascade)),
+    );
+    const y = Math.max(
+      TOP_BAR_HEIGHT + 12,
+      Math.min(
+        window.innerHeight - DOCK_SAFE_HEIGHT - height - 8,
+        Math.round(TOP_BAR_HEIGHT + (vh - height) / 2 - 12 + cascade),
+      ),
+    );
+
+    const windowId = `win-${this.winCounter++}`;
+    const title = launchArgs?.filePath
+      ? `${basename(launchArgs.filePath)} — ${manifest.name}`
+      : manifest.name;
+
+    const proc = this.procs.spawn({
+      appId,
+      name: manifest.shortName.toLowerCase(),
+      command: `/apps/${appId}${launchArgs?.filePath ? ` "${launchArgs.filePath}"` : ''}`,
+      user: this.state.settings.username,
+      windowId,
+    });
+
+    const win: WindowState = {
+      id: windowId,
+      appId,
+      pid: proc.pid,
+      title,
+      x,
+      y,
+      width,
+      height,
+      minWidth: manifest.minSize.width,
+      minHeight: manifest.minSize.height,
+      zIndex: ++this.zCounter,
+      state: 'normal',
+      snapZone: null,
+      prevBounds: null,
+      launchArgs,
+    };
+
+    this.setState({
+      windows: [...this.state.windows, win],
+      activeWindowId: windowId,
+    });
+    return win;
+  };
+
+  openPath = (path: string): void => {
+    const node = this.vfs.stat(path);
+    if (!node) {
+      this.notify('File not found', `Could not locate ${path}`, 'warning');
+      return;
+    }
+    if (node.type === 'directory') {
+      this.openApp('explorer', { cwd: node.path });
+      return;
+    }
+    const appId = resolveAppForFile(node.path);
+    this.openApp(appId, { filePath: node.path });
+  };
+
+  setWindowTitle = (windowId: string, title: string): void => {
+    this.setState({
+      windows: this.state.windows.map((w) => (w.id === windowId ? { ...w, title } : w)),
+    });
+  };
+
+  focusWindow = (windowId: string): void => {
+    const win = this.state.windows.find((w) => w.id === windowId);
+    if (!win) return;
+    const nextZ = ++this.zCounter;
+    this.procs.setStatus(win.pid, 'running');
+    this.setState({
+      activeWindowId: windowId,
+      windows: this.state.windows.map((w) =>
+        w.id === windowId
+          ? { ...w, zIndex: nextZ, state: w.state === 'minimized' ? 'normal' : w.state }
+          : w,
+      ),
+    });
+  };
+
+  cycleFocus = (): void => {
+    if (this.state.windows.length === 0) return;
+    const sorted = [...this.state.windows].sort((a, b) => a.zIndex - b.zIndex);
+    const currentIdx = sorted.findIndex((w) => w.id === this.state.activeWindowId);
+    const next = sorted[(currentIdx + 1) % sorted.length];
+    if (next) this.focusWindow(next.id);
+  };
+
+  closeWindow = (windowId: string): void => {
+    const win = this.state.windows.find((w) => w.id === windowId);
+    if (!win) return;
+    this.procs.terminate(win.pid);
+    const remaining = this.state.windows.filter((w) => w.id !== windowId);
+    const nextActive =
+      remaining.length === 0
+        ? null
+        : [...remaining]
+            .filter((w) => w.state !== 'minimized')
+            .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? null;
+    this.setState({
+      windows: remaining,
+      activeWindowId: nextActive,
+    });
+  };
+
+  killPid = (pid: number): boolean => {
+    const win = this.state.windows.find((w) => w.pid === pid);
+    if (win) {
+      this.closeWindow(win.id);
+      return true;
+    }
+    return this.procs.terminate(pid);
+  };
+
+  minimizeWindow = (windowId: string): void => {
+    const win = this.state.windows.find((w) => w.id === windowId);
+    if (!win) return;
+    this.procs.setStatus(win.pid, 'sleeping');
+    const updated = this.state.windows.map((w) =>
+      w.id === windowId ? { ...w, state: 'minimized' as const } : w,
+    );
+    const nextActive =
+      updated
+        .filter((w) => w.state !== 'minimized')
+        .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? null;
+    this.setState({
+      windows: updated,
+      activeWindowId: nextActive,
+    });
+  };
+
+  toggleMaximizeWindow = (windowId: string): void => {
+    const win = this.state.windows.find((w) => w.id === windowId);
+    if (!win) return;
+    if (win.state === 'maximized') {
+      const restore = win.prevBounds ?? {
+        x: Math.max(24, win.x),
+        y: Math.max(24, win.y),
+        width: getAppManifest(win.appId).defaultSize.width,
+        height: getAppManifest(win.appId).defaultSize.height,
+      };
+      this.setState({
+        activeWindowId: windowId,
+        windows: this.state.windows.map((w) =>
+          w.id === windowId
+            ? {
+                ...w,
+                ...restore,
+                state: 'normal',
+                snapZone: null,
+                prevBounds: null,
+                zIndex: ++this.zCounter,
+              }
+            : w,
+        ),
+      });
+    } else {
+      const prev: WindowBounds = {
+        x: win.x,
+        y: win.y,
+        width: win.width,
+        height: win.height,
+      };
+      this.setState({
+        activeWindowId: windowId,
+        windows: this.state.windows.map((w) =>
+          w.id === windowId
+            ? {
+                ...w,
+                state: 'maximized',
+                snapZone: 'top',
+                prevBounds: win.prevBounds ?? prev,
+                zIndex: ++this.zCounter,
+              }
+            : w,
+        ),
+      });
+    }
+  };
+
+  snapWindow = (windowId: string, zone: SnapZone): void => {
+    const win = this.state.windows.find((w) => w.id === windowId);
+    if (!win || !zone) return;
+    if (zone === 'top') {
+      if (win.state !== 'maximized') this.toggleMaximizeWindow(windowId);
+      return;
+    }
+    const vw = window.innerWidth;
+    const vh = Math.max(400, window.innerHeight - TOP_BAR_HEIGHT - DOCK_SAFE_HEIGHT);
+    const pad = 8;
+    const halfW = Math.floor((vw - pad * 3) / 2);
+    const target: WindowBounds =
+      zone === 'left'
+        ? { x: pad, y: TOP_BAR_HEIGHT + pad, width: halfW, height: vh - pad * 2 }
+        : { x: pad * 2 + halfW, y: TOP_BAR_HEIGHT + pad, width: halfW, height: vh - pad * 2 };
+    this.setState({
+      activeWindowId: windowId,
+      windows: this.state.windows.map((w) =>
+        w.id === windowId
+          ? {
+              ...w,
+              ...target,
+              state: 'normal',
+              snapZone: zone,
+              prevBounds: w.prevBounds ?? {
+                x: w.x,
+                y: w.y,
+                width: w.width,
+                height: w.height,
+              },
+              zIndex: ++this.zCounter,
+            }
+          : w,
+      ),
+    });
+  };
+
+  updateWindowBounds = (windowId: string, bounds: Partial<WindowBounds>): void => {
+    this.setState({
+      windows: this.state.windows.map((w) =>
+        w.id === windowId
+          ? {
+              ...w,
+              ...bounds,
+              state: 'normal',
+              snapZone: null,
+            }
+          : w,
+      ),
+    });
+  };
+
+  updateSettings = async (patch: Partial<OsSettings>): Promise<void> => {
+    const next: OsSettings = { ...this.state.settings, ...patch };
+    applyThemeToDocument(next);
+    this.setState({ settings: next });
+    this.bus.emit('settings:change', { settings: next });
+    await this.vfs.writeFile(SETTINGS_PATH, JSON.stringify(next, null, 2) + '\n', {
+      silent: true,
+    });
+  };
+
+  notify = (
+    title: string,
+    body: string,
+    level: NotificationLevel = 'info',
+    appId?: AppId,
+  ): void => {
+    const item: NotificationItem = {
+      id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      title,
+      body,
+      level,
+      createdAt: Date.now(),
+      appId,
+    };
+    this.setState({
+      notifications: [item, ...this.state.notifications].slice(0, 6),
+    });
+    this.bus.emit('notification:push', item);
+    window.setTimeout(() => {
+      this.dismissNotification(item.id);
+    }, 4500);
+  };
+
+  dismissNotification = (id: string): void => {
+    this.setState({
+      notifications: this.state.notifications.filter((n) => n.id !== id),
+    });
+  };
+
+  exportVfsBackup = (): void => {
+    const snapshot = this.vfs.exportSnapshot();
+    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `akos-vfs-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+    this.notify('Backup exported', `Saved ${snapshot.nodes.length} VFS nodes to JSON.`, 'success', 'settings');
+  };
+
+  resetSystem = async (): Promise<void> => {
+    await this.vfs.reset();
+    await this.updateSettings({ ...DEFAULT_SETTINGS });
+    this.notify('System reset', 'Virtual filesystem and preferences restored to defaults.', 'info', 'settings');
+  };
+
+  dispose(): void {
+    if (this.telemetryTimer !== null) {
+      window.clearInterval(this.telemetryTimer);
+      this.telemetryTimer = null;
+    }
+  }
+}
+
+export const kernel = new AkosKernel();

@@ -1,0 +1,154 @@
+export type AppId =
+  | 'explorer'
+  | 'terminal'
+  | 'editor'
+  | 'paint'
+  | 'calculator'
+  | 'tasks'
+  | 'settings';
+
+export type AppCategory = 'system' | 'productivity' | 'utilities' | 'creative';
+
+export interface AppLaunchArgs {
+  filePath?: string;
+  cwd?: string;
+  section?: string;
+}
+
+export interface AppManifest {
+  id: AppId;
+  name: string;
+  shortName: string;
+  description: string;
+  category: AppCategory;
+  defaultSize: { width: number; height: number };
+  minSize: { width: number; height: number };
+  singleton: boolean;
+  pinnedToDock: boolean;
+  desktopIcon: boolean;
+  accentGradient: string;
+}
+
+export type WindowDisplayState = 'normal' | 'minimized' | 'maximized';
+export type SnapZone = 'left' | 'right' | 'top' | null;
+
+export interface WindowBounds {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface WindowState extends WindowBounds {
+  id: string;
+  appId: AppId;
+  pid: number;
+  title: string;
+  minWidth: number;
+  minHeight: number;
+  zIndex: number;
+  state: WindowDisplayState;
+  snapZone: SnapZone;
+  prevBounds: WindowBounds | null;
+  launchArgs?: AppLaunchArgs;
+}
+
+export type ProcessStatus = 'running' | 'sleeping' | 'terminated';
+
+export interface ProcessInfo {
+  pid: number;
+  ppid: number;
+  appId: AppId | 'kernel';
+  name: string;
+  command: string;
+  user: string;
+  windowId?: string;
+  status: ProcessStatus;
+  startedAt: number;
+  cpuPct: number;
+  memoryMb: number;
+  system: boolean;
+}
+
+export type VfsNodeType = 'file' | 'directory';
+
+export interface VfsNode {
+  path: string;
+  name: string;
+  type: VfsNodeType;
+  parentPath: string | null;
+  size: number;
+  mimeType: string;
+  content?: string;
+  createdAt: number;
+  updatedAt: number;
+  mode: string;
+}
+
+export interface MountEntry {
+  mountPoint: string;
+  fsType: string;
+  source: string;
+  status: 'mounted' | 'planned';
+  description: string;
+}
+
+export type ThemeMode = 'dark' | 'light';
+export type AccentId = 'sky' | 'indigo' | 'emerald' | 'amber' | 'rose' | 'violet';
+export type WallpaperId =
+  | 'aurora'
+  | 'midnight'
+  | 'dune'
+  | 'ocean'
+  | 'graphite'
+  | 'daylight';
+
+export interface OsSettings {
+  theme: ThemeMode;
+  accent: AccentId;
+  wallpaper: WallpaperId;
+  glassBlur: boolean;
+  dockSize: 'compact' | 'normal' | 'large';
+  showDesktopIcons: boolean;
+  showClockSeconds: boolean;
+  username: string;
+  hostname: string;
+  bootAnimation: boolean;
+}
+
+export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';
+
+export interface NotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  level: NotificationLevel;
+  createdAt: number;
+  appId?: AppId;
+}
+
+export interface BootLogLine {
+  ts: string;
+  tag: string;
+  message: string;
+  status: 'ok' | 'info';
+}
+
+export interface ContextMenuEntry {
+  id: string;
+  label: string;
+  icon?: string;
+  shortcut?: string;
+  danger?: boolean;
+  disabled?: boolean;
+  dividerBefore?: boolean;
+  onSelect: () => void;
+}
+
+export interface KernelEventMap {
+  'vfs:change': { path: string; op: 'write' | 'mkdir' | 'delete' | 'rename' | 'copy' | 'reset' };
+  'proc:change': { processes: ProcessInfo[] };
+  'settings:change': { settings: OsSettings };
+  'notification:push': NotificationItem;
+  'boot:replay': undefined;
+}

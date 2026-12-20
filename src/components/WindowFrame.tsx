@@ -1,0 +1,234 @@
+import { useRef, useState, type ReactNode } from 'react';
+import { Minus, Square, Copy, X } from 'lucide-react';
+import { kernel } from '../kernel/kernel';
+import type { SnapZone, WindowState } from '../kernel/types';
+import { AppIcon } from './AppIcon';
+
+const TOP_BAR_HEIGHT = 34;
+const DOCK_SAFE_BOTTOM = 78;
+
+interface WindowFrameProps {
+  win: WindowState;
+  isActive: boolean;
+  onSnapPreview: (zone: SnapZone) => void;
+  children: ReactNode;
+}
+
+type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
+
+const RESIZE_DIRS: ResizeDir[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
+
+export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFrameProps) {
+  const [dragging, setDragging] = useState(false);
+  const frameRef = useRef<HTMLDivElement>(null);
+
+  if (win.state === 'minimized') return null;
+
+  const isMax = win.state === 'maximized';
+
+  const style = isMax
+    ? {
+        left: 0,
+        top: TOP_BAR_HEIGHT,
+        width: '100vw',
+        height: `calc(100vh - ${TOP_BAR_HEIGHT + DOCK_SAFE_BOTTOM}px)`,
+        zIndex: win.zIndex,
+      }
+    : {
+        left: win.x,
+        top: win.y,
+        width: win.width,
+        height: win.height,
+        zIndex: win.zIndex,
+      };
+
+  const detectSnapZone = (clientX: number, clientY: number): SnapZone => {
+    if (clientY <= TOP_BAR_HEIGHT + 8) return 'top';
+    if (clientX <= 16) return 'left';
+    if (clientX >= window.innerWidth - 16) return 'right';
+    return null;
+  };
+
+  const handleTitlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    if ((e.target as HTMLElement).closest('button')) return;
+
+    kernel.focusWindow(win.id);
+    const startX = e.clientX;
+    const startY = e.clientY;
+    let baseX = win.x;
+    let baseY = win.y;
+    let widthForClamp = win.width;
+    let unmaximized = false;
+    let moved = false;
+
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    setDragging(true);
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      if (!moved && Math.hypot(dx, dy) < 3) return;
+      moved = true;
+
+      if (isMax && !unmaximized) {
+        unmaximized = true;
+        const restoreW = win.prevBounds?.width ?? win.width;
+        const restoreH = win.prevBounds?.height ?? win.height;
+        widthForClamp = restoreW;
+        baseX = Math.max(0, Math.min(window.innerWidth - restoreW, ev.clientX - restoreW / 2));
+        baseY = Math.max(TOP_BAR_HEIGHT, ev.clientY - 18);
+        kernel.updateWindowBounds(win.id, {
+          x: baseX,
+          y: baseY,
+          width: restoreW,
+          height: restoreH,
+        });
+      }
+
+      const nextX = unmaximized
+        ? Math.max(-widthForClamp + 120, Math.min(window.innerWidth - 120, ev.clientX - widthForClamp / 2))
+        : Math.max(-widthForClamp + 120, Math.min(window.innerWidth - 120, baseX + dx));
+      const nextY = unmaximized
+        ? Math.max(TOP_BAR_HEIGHT, Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - 40, ev.clientY - 18))
+        : Math.max(TOP_BAR_HEIGHT, Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - 40, baseY + dy));
+
+      kernel.updateWindowBounds(win.id, { x: nextX, y: nextY });
+      onSnapPreview(detectSnapZone(ev.clientX, ev.clientY));
+    };
+
+    const onUp = (ev: PointerEvent) => {
+      handle.releasePointerCapture(e.pointerId);
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+      setDragging(false);
+
+      if (moved) {
+        const zone = detectSnapZone(ev.clientX, ev.clientY);
+        if (zone) kernel.snapWindow(win.id, zone);
+      }
+      onSnapPreview(null);
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  };
+
+  const handleResizeStart = (dir: ResizeDir, e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    kernel.focusWindow(win.id);
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const startBounds = { x: win.x, y: win.y, width: win.width, height: win.height };
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+
+    const onMove = (ev: PointerEvent) => {
+      const dx = ev.clientX - startX;
+      const dy = ev.clientY - startY;
+      let { x, y, width, height } = startBounds;
+
+      if (dir.includes('e')) {
+        width = Math.max(win.minWidth, Math.min(window.innerWidth - x, startBounds.width + dx));
+      }
+      if (dir.includes('s')) {
+        height = Math.max(
+          win.minHeight,
+          Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - y, startBounds.height + dy),
+        );
+      }
+      if (dir.includes('w')) {
+        const nextW = Math.max(win.minWidth, startBounds.width - dx);
+        x = startBounds.x + (startBounds.width - nextW);
+        width = nextW;
+      }
+      if (dir.includes('n')) {
+        const maxTop = startBounds.y + startBounds.height - win.minHeight;
+        const nextY = Math.max(TOP_BAR_HEIGHT, Math.min(maxTop, startBounds.y + dy));
+        height = startBounds.height + (startBounds.y - nextY);
+        y = nextY;
+      }
+
+      kernel.updateWindowBounds(win.id, { x, y, width, height });
+    };
+
+    const onUp = () => {
+      handle.releasePointerCapture(e.pointerId);
+      handle.removeEventListener('pointermove', onMove);
+      handle.removeEventListener('pointerup', onUp);
+      handle.removeEventListener('pointercancel', onUp);
+    };
+
+    handle.addEventListener('pointermove', onMove);
+    handle.addEventListener('pointerup', onUp);
+    handle.addEventListener('pointercancel', onUp);
+  };
+
+  return (
+    <section
+      ref={frameRef}
+      className={`window ${isActive ? 'window--active' : ''} ${isMax ? 'window--maximized' : ''} ${dragging ? 'window--dragging' : ''}`}
+      style={style}
+      onPointerDown={() => {
+        if (!isActive) kernel.focusWindow(win.id);
+      }}
+      aria-label={win.title}
+    >
+      <div
+        className="window__titlebar"
+        onPointerDown={handleTitlePointerDown}
+        onDoubleClick={() => kernel.toggleMaximizeWindow(win.id)}
+      >
+        <div className="window__title-left">
+          <AppIcon appId={win.appId} size="xs" />
+          <span className="window__title">{win.title}</span>
+        </div>
+        <div className="window__controls">
+          <button
+            type="button"
+            className="win-btn win-btn--min"
+            onClick={() => kernel.minimizeWindow(win.id)}
+            title="Minimize"
+            aria-label="Minimize window"
+          >
+            <Minus size={13} />
+          </button>
+          <button
+            type="button"
+            className="win-btn win-btn--max"
+            onClick={() => kernel.toggleMaximizeWindow(win.id)}
+            title={isMax ? 'Restore' : 'Maximize'}
+            aria-label={isMax ? 'Restore window' : 'Maximize window'}
+          >
+            {isMax ? <Copy size={11} /> : <Square size={11} />}
+          </button>
+          <button
+            type="button"
+            className="win-btn win-btn--close"
+            onClick={() => kernel.closeWindow(win.id)}
+            title="Close"
+            aria-label="Close window"
+          >
+            <X size={13} />
+          </button>
+        </div>
+      </div>
+
+      <div className="window__content">{children}</div>
+
+      {!isMax &&
+        RESIZE_DIRS.map((dir) => (
+          <div
+            key={dir}
+            className={`window__resize window__resize--${dir}`}
+            onPointerDown={(e) => handleResizeStart(dir, e)}
+          />
+        ))}
+    </section>
+  );
+}

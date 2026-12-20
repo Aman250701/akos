@@ -1,0 +1,165 @@
+:root {
+  --font-sans: 'Segoe UI Variable', 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: 'Cascadia Code', 'JetBrains Mono', 'Fira Code', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --accent: #38bdf8;
+  --accent-hover: #7dd3fc;
+  --accent-soft: rgba(56, 189, 248, 0.16);
+  --accent-glow: rgba(56, 189, 248, 0.34);
+
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --danger: #fb7185;
+
+  --radius-sm: 7px;
+  --radius-md: 11px;
+  --radius-lg: 15px;
+  --radius-pill: 999px;
+
+  --dock-icon-size: 42px;
+  --dock-gap: 8px;
+  --blur-strength: 22px;
+}
+
+:root[data-dock='compact'] {
+  --dock-icon-size: 36px;
+  --dock-gap: 6px;
+}
+
+:root[data-dock='large'] {
+  --dock-icon-size: 48px;
+  --dock-gap: 10px;
+}
+
+:root[data-blur='off'] {
+  --blur-strength: 0px;
+}
+
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --surface-shell: rgba(13, 18, 30, 0.72);
+  --surface-window: rgba(15, 21, 34, 0.86);
+  --surface-window-inactive: rgba(14, 19, 31, 0.76);
+  --surface-titlebar: rgba(255, 255, 255, 0.035);
+  --surface-sidebar: rgba(7, 11, 20, 0.42);
+  --surface-elevated: rgba(26, 34, 52, 0.9);
+  --surface-input: rgba(7, 11, 20, 0.56);
+  --surface-hover: rgba(255, 255, 255, 0.075);
+  --surface-card: rgba(255, 255, 255, 0.04);
+
+  --border-subtle: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.16);
+  --border-active: rgba(255, 255, 255, 0.24);
+
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #8b9bb4;
+  --desktop-label-shadow: 0 1px 4px rgba(0, 0, 0, 0.85);
+
+  --shadow-window: 0 22px 60px rgba(0, 0, 0, 0.52), 0 0 0 1px var(--border-active);
+  --shadow-window-inactive: 0 12px 32px rgba(0, 0, 0, 0.34), 0 0 0 1px var(--border-subtle);
+  --shadow-float: 0 16px 42px rgba(0, 0, 0, 0.48), 0 0 0 1px var(--border-strong);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --surface-shell: rgba(248, 250, 252, 0.72);
+  --surface-window: rgba(255, 255, 255, 0.86);
+  --surface-window-inactive: rgba(248, 250, 252, 0.78);
+  --surface-titlebar: rgba(15, 23, 42, 0.035);
+  --surface-sidebar: rgba(241, 245, 249, 0.76);
+  --surface-elevated: rgba(255, 255, 255, 0.96);
+  --surface-input: rgba(15, 23, 42, 0.055);
+  --surface-hover: rgba(15, 23, 42, 0.065);
+  --surface-card: rgba(15, 23, 42, 0.035);
+
+  --border-subtle: rgba(15, 23, 42, 0.09);
+  --border-strong: rgba(15, 23, 42, 0.16);
+  --border-active: rgba(15, 23, 42, 0.22);
+
+  --text-primary: #0f172a;
+  --text-secondary: #334155;
+  --text-muted: #64748b;
+  --desktop-label-shadow: 0 1px 3px rgba(255, 255, 255, 0.9);
+
+  --shadow-window: 0 22px 54px rgba(15, 23, 42, 0.18), 0 0 0 1px var(--border-active);
+  --shadow-window-inactive: 0 10px 26px rgba(15, 23, 42, 0.11), 0 0 0 1px var(--border-subtle);
+  --shadow-float: 0 16px 38px rgba(15, 23, 42, 0.16), 0 0 0 1px var(--border-strong);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  color: var(--text-primary);
+  background: #070b14;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+button,
+input,
+textarea {
+  font-family: inherit;
+  color: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+.mono {
+  font-family: var(--font-mono);
+}
+
+.muted {
+  color: var(--text-muted);
+}
+
+.small {
+  font-size: 11px;
+}
+
+.strong {
+  font-weight: 600;
+}
+
+.text-ok {
+  color: var(--ok);
+}
+
+.text-warn {
+  color: var(--warn);
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
+}

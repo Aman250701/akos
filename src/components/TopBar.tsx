@@ -1,0 +1,136 @@
+import { useEffect, useState } from 'react';
+import { Activity, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react';
+import { getAppManifest } from '../kernel/appRegistry';
+import { kernel } from '../kernel/kernel';
+import type { OsSettings, WindowState } from '../kernel/types';
+
+interface TopBarProps {
+  settings: OsSettings;
+  activeWindow: WindowState | null;
+  processCount: number;
+  onOpenLauncher: () => void;
+}
+
+export function TopBar({ settings, activeWindow, processCount, onOpenLauncher }: TopBarProps) {
+  const [now, setNow] = useState(() => new Date());
+  const [isFullscreen, setIsFullscreen] = useState(false);
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(new Date()), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
+    document.addEventListener('fullscreenchange', onFs);
+    return () => document.removeEventListener('fullscreenchange', onFs);
+  }, []);
+
+  const toggleFullscreen = async () => {
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else {
+        await document.documentElement.requestFullscreen();
+      }
+    } catch {
+      // Fullscreen may be restricted in some embedded contexts
+    }
+  };
+
+  const toggleTheme = () => {
+    void kernel.updateSettings({
+      theme: settings.theme === 'dark' ? 'light' : 'dark',
+    });
+  };
+
+  const timeStr = now.toLocaleTimeString('en-US', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: settings.showClockSeconds ? '2-digit' : undefined,
+    hour12: true,
+  });
+  const dateStr = now.toLocaleDateString('en-US', {
+    weekday: 'short',
+    month: 'short',
+    day: 'numeric',
+  });
+
+  const activeAppLabel = activeWindow ? getAppManifest(activeWindow.appId).name : 'Desktop';
+
+  return (
+    <header className="top-bar">
+      <div className="top-bar__left">
+        <button
+          type="button"
+          className="top-bar__brand"
+          onClick={onOpenLauncher}
+          title="Open AKOS Launcher (Ctrl+K / Alt+Space)"
+        >
+          <svg viewBox="0 0 64 64" width="14" height="14" aria-hidden="true">
+            <path
+              d="M32 10L52 50H42.2L37.6 40.5H26.4L21.8 50H12L32 10ZM32 23.5L28.9 33H35.1L32 23.5Z"
+              fill="currentColor"
+            />
+          </svg>
+          <span>AKOS</span>
+        </button>
+        <span className="top-bar__sep" />
+        <span className="top-bar__active">{activeAppLabel}</span>
+      </div>
+
+      <button
+        type="button"
+        className="top-bar__search"
+        onClick={onOpenLauncher}
+        aria-label="Search apps and files"
+      >
+        <Search size={12} />
+        <span>Search apps &amp; files…</span>
+        <kbd>Ctrl K</kbd>
+      </button>
+
+      <div className="top-bar__right">
+        <button
+          type="button"
+          className="top-bar__chip"
+          onClick={() => kernel.openApp('tasks')}
+          title="Open Task Manager"
+        >
+          <Activity size={12} />
+          <span>{processCount}</span>
+        </button>
+
+        <button
+          type="button"
+          className="top-bar__icon-btn"
+          onClick={toggleTheme}
+          title={`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} theme`}
+          aria-label="Toggle theme"
+        >
+          {settings.theme === 'dark' ? <Sun size={13} /> : <Moon size={13} />}
+        </button>
+
+        <button
+          type="button"
+          className="top-bar__icon-btn"
+          onClick={() => void toggleFullscreen()}
+          title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
+          aria-label="Toggle fullscreen"
+        >
+          {isFullscreen ? <Minimize2 size={13} /> : <Maximize2 size={13} />}
+        </button>
+
+        <button
+          type="button"
+          className="top-bar__clock"
+          onClick={() => kernel.openApp('settings', { section: 'system' })}
+          title={`${settings.username}@${settings.hostname}`}
+        >
+          <span className="top-bar__date">{dateStr}</span>
+          <span className="top-bar__time">{timeStr}</span>
+        </button>
+      </div>
+    </header>
+  );
+}
