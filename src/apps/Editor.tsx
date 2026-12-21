@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  ChevronDown,
+  ChevronRight,
+  Columns2,
   Download,
   Eye,
   FilePlus2,
+  FileText,
+  Folder,
   FolderOpen,
+  PanelLeft,
   PenLine,
   Play,
   Plus,
@@ -28,14 +34,18 @@ interface EditorProps {
   vfsVersion: number;
 }
 
+type EditorViewMode = 'edit' | 'split' | 'preview';
+
 interface EditorTab {
   id: string;
   filePath: string | null;
   content: string;
   savedContent: string;
-  preview: boolean;
+  viewMode: EditorViewMode;
   loadingLocal?: boolean;
 }
+
+const AUTOSAVE_KEY = 'akos_editor_autosave';
 
 function getRunCommand(filePath: string): string | null {
   const lower = filePath.toLowerCase();
@@ -172,20 +182,128 @@ function makeTab(filePath: string | null): EditorTab {
       content = '';
     }
   }
+  const isMd = Boolean(filePath?.toLowerCase().endsWith('.md'));
   return {
     id: `tab-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     filePath,
     content,
     savedContent: content,
-    preview: Boolean(filePath?.toLowerCase().endsWith('.md')),
+    viewMode: isMd ? (typeof window !== 'undefined' && window.innerWidth >= 768 ? 'split' : 'preview') : 'edit',
     loadingLocal: local,
   };
+}
+
+interface TreeNodeProps {
+  dirPath: string;
+  depth: number;
+  expanded: Set<string>;
+  activePath: string | null;
+  vfsVersion: number;
+  onToggleDir: (path: string) => void;
+  onOpenFile: (path: string) => void;
+}
+
+function EditorTreeBranch({
+  dirPath,
+  depth,
+  expanded,
+  activePath,
+  vfsVersion,
+  onToggleDir,
+  onOpenFile,
+}: TreeNodeProps) {
+  const children = useMemo(() => {
+    void vfsVersion;
+    try {
+      return kernel.vfs
+        .readdir(dirPath)
+        .filter(
+          (n) =>
+            !n.path.startsWith('/home/user/.trash') &&
+            (n.type === 'directory' || !n.content?.startsWith('data:')),
+        );
+    } catch {
+      return [];
+    }
+  }, [dirPath, vfsVersion]);
+
+  return (
+    <>
+      {children.map((node) => {
+        const isDir = node.type === 'directory';
+        const isOpen = isDir && expanded.has(node.path);
+        const isActive = !isDir && node.path === activePath;
+        return (
+          <div key={node.path}>
+            <button
+              type="button"
+              className={`editor-tree__item ${isActive ? 'editor-tree__item--active' : ''}`}
+              style={{ paddingLeft: `${8 + depth * 12}px` }}
+              onClick={() => (isDir ? onToggleDir(node.path) : onOpenFile(node.path))}
+              title={node.path}
+            >
+              {isDir ? (
+                <>
+                  {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  {isOpen ? (
+                    <FolderOpen size={13} className="editor-tree__dir-icon" />
+                  ) : (
+                    <Folder size={13} className="editor-tree__dir-icon" />
+                  )}
+                </>
+              ) : (
+                <>
+                  <span className="editor-tree__spacer" />
+                  <FileText size={13} className="editor-tree__file-icon" />
+                </>
+              )}
+              <span className="editor-tree__label">{node.name}</span>
+            </button>
+            {isDir && isOpen && (
+              <EditorTreeBranch
+                dirPath={node.path}
+                depth={depth + 1}
+                expanded={expanded}
+                activePath={activePath}
+                vfsVersion={vfsVersion}
+                onToggleDir={onToggleDir}
+                onOpenFile={onOpenFile}
+              />
+            )}
+          </div>
+        );
+      })}
+    </>
+  );
 }
 
 export function Editor({ win, vfsVersion }: EditorProps) {
   const [tabs, setTabs] = useState<EditorTab[]>(() => [makeTab(win.launchArgs?.filePath ?? null)]);
   const [activeId, setActiveId] = useState<string>(() => tabs[0]?.id ?? '');
   const [wrap, setWrap] = useState(true);
+  const [showSidebar, setShowSidebar] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  );
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(
+    () =>
+      new Set([
+        '/home/user',
+        '/home/user/Desktop',
+        '/home/user/Documents',
+        '/home/user/Documents/projects',
+      ]),
+  );
+  const [creatingFile, setCreatingFile] = useState(false);
+  const [newFileName, setNewFileName] = useState('');
+  const [autosave, setAutosave] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(AUTOSAVE_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [lastAutosaved, setLastAutosaved] = useState<string | null>(null);
   const [showOpen, setShowOpen] = useState(false);
   const [showSaveAs, setShowSaveAs] = useState(false);
   const [saveAsInput, setSaveAsInput] = useState(
@@ -244,6 +362,65 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   useEffect(() => {
     kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${activeName} — Notes & Code`);
   }, [activeName, isDirty, win.id]);
+
+  // Persist autosave preference
+  const toggleAutosave = () => {
+    setAutosave((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(AUTOSAVE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  // Debounced autosave for VFS files that already have a path
+  useEffect(() => {
+    if (!autosave || !activeTab) return;
+    if (!activeTab.filePath || isLocalPath(activeTab.filePath)) return;
+    if (activeTab.content === activeTab.savedContent) return;
+    const targetId = activeTab.id;
+    const targetPath = normalizePath(activeTab.filePath);
+    const snapshotContent = activeTab.content;
+    const timer = window.setTimeout(() => {
+      void kernel.vfs.writeFile(targetPath, snapshotContent).then(() => {
+        setTabs((prev) =>
+          prev.map((t) =>
+            t.id === targetId && t.content === snapshotContent
+              ? { ...t, savedContent: snapshotContent }
+              : t,
+          ),
+        );
+        setLastAutosaved(new Date().toTimeString().slice(0, 5));
+      });
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [autosave, activeTab]);
+
+  const toggleDir = (path: string) => {
+    setExpandedDirs((prev) => {
+      const next = new Set(prev);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
+      return next;
+    });
+  };
+
+  const handleQuickCreateFile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const raw = newFileName.trim().replace(/[\\/]/g, '-');
+    setCreatingFile(false);
+    setNewFileName('');
+    if (!raw) return;
+    const dest = joinPath('/home/user/Documents', raw);
+    if (!kernel.vfs.exists(dest)) {
+      await kernel.vfs.writeFile(dest, raw.toLowerCase().endsWith('.md') ? `# ${raw.replace(/\.md$/i, '')}\n\n` : '');
+    }
+    setExpandedDirs((prev) => new Set(prev).add('/home/user/Documents'));
+    openInTab(dest);
+  };
 
   const updateActiveTab = (patch: Partial<EditorTab>) => {
     if (!activeTab) return;
@@ -400,6 +577,14 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       </div>
 
       <div className="editor__toolbar">
+        <button
+          type="button"
+          className={`tool-btn ${showSidebar ? 'tool-btn--active' : ''}`}
+          onClick={() => setShowSidebar((v) => !v)}
+          title="Toggle file explorer sidebar"
+        >
+          <PanelLeft size={14} />
+        </button>
         <button type="button" className="tool-btn" onClick={newTab}>
           <FilePlus2 size={14} />
           <span>New</span>
@@ -430,7 +615,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         >
           <span>Save As</span>
         </button>
-        {!activeTab?.preview && (
+        {activeTab?.viewMode !== 'preview' && (
           <button
             type="button"
             className="tool-btn"
@@ -455,6 +640,14 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         <div className="explorer__spacer" />
         <button
           type="button"
+          className={`tool-btn ${autosave ? 'tool-btn--active' : ''}`}
+          onClick={toggleAutosave}
+          title="Auto-save VFS files 1s after you stop typing"
+        >
+          <span>{autosave ? 'Autosave On' : 'Autosave'}</span>
+        </button>
+        <button
+          type="button"
           className={`tool-btn ${wrap ? 'tool-btn--active' : ''}`}
           onClick={() => setWrap((w) => !w)}
           title="Toggle line wrap"
@@ -462,14 +655,32 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           <WrapText size={14} />
         </button>
         {isMarkdown && (
-          <button
-            type="button"
-            className={`tool-btn ${activeTab?.preview ? 'tool-btn--active' : ''}`}
-            onClick={() => updateActiveTab({ preview: !activeTab?.preview })}
-          >
-            {activeTab?.preview ? <PenLine size={14} /> : <Eye size={14} />}
-            <span>{activeTab?.preview ? 'Edit' : 'Preview'}</span>
-          </button>
+          <div className="seg-toggle" role="group" aria-label="Markdown view mode">
+            <button
+              type="button"
+              className={activeTab?.viewMode === 'edit' ? 'active' : ''}
+              onClick={() => updateActiveTab({ viewMode: 'edit' })}
+              title="Edit source"
+            >
+              <PenLine size={12} />
+            </button>
+            <button
+              type="button"
+              className={activeTab?.viewMode === 'split' ? 'active' : ''}
+              onClick={() => updateActiveTab({ viewMode: 'split' })}
+              title="Split editor and preview"
+            >
+              <Columns2 size={12} />
+            </button>
+            <button
+              type="button"
+              className={activeTab?.viewMode === 'preview' ? 'active' : ''}
+              onClick={() => updateActiveTab({ viewMode: 'preview' })}
+              title="Preview Markdown"
+            >
+              <Eye size={12} />
+            </button>
+          </div>
         )}
         <button type="button" className="tool-btn" onClick={exportToHost} title="Download to PC">
           <Download size={14} />
@@ -515,26 +726,95 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         </form>
       )}
 
-      <div className="editor__body">
-        {activeTab?.preview ? (
-          <MarkdownPreview source={content} />
-        ) : (
-          <CodeMirrorEditor
-            ref={cmRef}
-            value={content}
-            fileName={activeName}
-            theme={theme}
-            wrap={wrap}
-            onChange={(next) => updateActiveTab({ content: next })}
-            onSave={() => void saveTab()}
-          />
+      <div className="editor__workspace">
+        {showSidebar && (
+          <aside className="editor-tree">
+            <div className="editor-tree__head">
+              <span>Home Files</span>
+              <button
+                type="button"
+                className="icon-btn"
+                title="New file in /home/user/Documents"
+                onClick={() => {
+                  setCreatingFile((v) => !v);
+                  setNewFileName('note.md');
+                }}
+              >
+                <FilePlus2 size={13} />
+              </button>
+            </div>
+            {creatingFile && (
+              <form className="editor-tree__new" onSubmit={(e) => void handleQuickCreateFile(e)}>
+                <input
+                  type="text"
+                  value={newFileName}
+                  onChange={(e) => setNewFileName(e.target.value)}
+                  placeholder="file.md"
+                  autoFocus
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') setCreatingFile(false);
+                  }}
+                />
+              </form>
+            )}
+            <div className="editor-tree__list">
+              <EditorTreeBranch
+                dirPath="/home/user"
+                depth={0}
+                expanded={expandedDirs}
+                activePath={activeTab?.filePath ?? null}
+                vfsVersion={vfsVersion}
+                onToggleDir={toggleDir}
+                onOpenFile={openInTab}
+              />
+            </div>
+          </aside>
         )}
+
+        <div className="editor__body">
+          {activeTab?.viewMode === 'preview' ? (
+            <MarkdownPreview source={content} />
+          ) : activeTab?.viewMode === 'split' && isMarkdown ? (
+            <div className="editor__split">
+              <div className="editor__split-pane">
+                <CodeMirrorEditor
+                  ref={cmRef}
+                  value={content}
+                  fileName={activeName}
+                  theme={theme}
+                  wrap={wrap}
+                  onChange={(next) => updateActiveTab({ content: next })}
+                  onSave={() => void saveTab()}
+                />
+              </div>
+              <div className="editor__split-pane editor__split-pane--preview">
+                <MarkdownPreview source={content} />
+              </div>
+            </div>
+          ) : (
+            <CodeMirrorEditor
+              ref={cmRef}
+              value={content}
+              fileName={activeName}
+              theme={theme}
+              wrap={wrap}
+              onChange={(next) => updateActiveTab({ content: next })}
+              onSave={() => void saveTab()}
+            />
+          )}
+        </div>
       </div>
 
       <footer className="editor__status">
         <span className="mono">
           {activeTab?.filePath ?? 'Unsaved buffer'}
-          {isDirty ? ' (modified)' : ''}
+          {isDirty
+            ? isLocalPath(activeTab?.filePath)
+              ? ' (modified · Ctrl+S to save to PC)'
+              : ' (modified)'
+            : lastAutosaved && autosave && !isLocalPath(activeTab?.filePath)
+              ? ` · Autosaved ${lastAutosaved}`
+              : ''}
         </span>
         <span className="muted">
           Ln {linesCount} · {wordsCount} words · {content.length} chars · CodeMirror 6
