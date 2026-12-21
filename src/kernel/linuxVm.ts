@@ -363,8 +363,16 @@ export class LinuxVmManager {
     }
     if (this.bootHadNet && this.emulator && this.state.shellReady) {
       this.setState({ networkEnabled: true, networkState: 'connecting' });
+      const repoSetup =
+        this.state.distro === 'alpine'
+          ? `grep -q "alpinelinux.org" /etc/apk/repositories 2>/dev/null || printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories; `
+          : '';
       this.emulator.serial0_send(
-        'ip link set eth0 up 2>/dev/null && (udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet || true) &\n',
+        `${repoSetup}(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet${
+          this.state.distro === 'alpine'
+            ? ' && (ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 || apk update >/dev/null 2>&1)'
+            : ''
+        }) &\n`,
       );
       this.onNotify('Network enabled', 'Bringing Linux VM eth0 back online…', 'success');
     } else {
@@ -423,8 +431,6 @@ export class LinuxVmManager {
             cmds.push(
               `printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories`,
             );
-            cmds.push('ip link set eth0 up 2>/dev/null && (udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet || true) &');
-            this.setState({ networkState: 'connecting' });
           }
         }
 
@@ -435,6 +441,14 @@ export class LinuxVmManager {
           `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
         );
         cmds.push(`cd /mnt${HOME_ROOT} && ls`);
+
+        // Keep background DHCP/apk job last so POSIX sh never receives "&;"
+        if (this.state.distro === 'alpine' && this.state.relayUrl) {
+          cmds.push(
+            '(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet && apk update >/dev/null 2>&1) &',
+          );
+          this.setState({ networkState: 'connecting' });
+        }
 
         this.emulator.serial0_send(`${cmds.join('; ')}\n`);
         this.setState({ shellReady: true });
@@ -796,8 +810,13 @@ export class LinuxVmManager {
   bringUpNetwork(): void {
     if (!this.emulator || this.state.status !== 'running') return;
     this.setState({ networkState: 'connecting', eth0Ip: null });
+    const repoSetup =
+      this.state.distro === 'alpine'
+        ? `grep -q "alpinelinux.org" /etc/apk/repositories 2>/dev/null || printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories; `
+        : '';
+    const apkStep = this.state.distro === 'alpine' ? ' && apk update' : '';
     this.emulator.serial0_send(
-      'modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0\n',
+      `${repoSetup}modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0${apkStep}\n`,
     );
   }
 
