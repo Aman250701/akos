@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
@@ -11,6 +11,7 @@ import {
   HardDrive,
   Home,
   Image as ImageIcon,
+  Laptop,
   LayoutGrid,
   List,
   Monitor,
@@ -21,11 +22,31 @@ import {
   Trash2,
   Undo2,
   Upload,
+  X,
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ContextMenu } from '../components/ContextMenu';
 import { FileTypeIcon } from '../components/AppIcon';
+import { isAudioFile, isImageFile, isPdfFile, isVideoFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
+import {
+  LOCAL_ROOT_PATH,
+  basenameLocalPath,
+  createLocalFile,
+  createLocalFolder,
+  deleteLocalEntry,
+  dirnameLocalPath,
+  downloadLocalFileToHost,
+  getLocalMountInfo,
+  isLocalMountSupported,
+  isLocalPath,
+  joinLocalPath,
+  listLocalDir,
+  mountLocalFolder,
+  subscribeLocalMount,
+  unmountLocalFolder,
+  type LocalMountInfo,
+} from '../kernel/localMount';
 import type { ContextMenuEntry, VfsNode, WindowState } from '../kernel/types';
 import {
   TRASH_DIR,
@@ -69,16 +90,67 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [dragOver, setDragOver] = useState(false);
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [confirmLocalDelete, setConfirmLocalDelete] = useState<string[] | null>(null);
+  const [localMount, setLocalMount] = useState<LocalMountInfo | null>(() => getLocalMountInfo());
+  const [localEntries, setLocalEntries] = useState<VfsNode[]>([]);
+  const [localLoading, setLocalLoading] = useState(false);
+  const [localError, setLocalError] = useState<string | null>(null);
+  const [localTick, setLocalTick] = useState(0);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
     null,
   );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const cwd = history[histIdx] ?? '/home/user';
-  const inTrash = cwd === TRASH_DIR || cwd.startsWith(`${TRASH_DIR}/`);
+  const inLocal = isLocalPath(cwd);
+  const inTrash = !inLocal && (cwd === TRASH_DIR || cwd.startsWith(`${TRASH_DIR}/`));
   const clipboard = kernel.getSnapshot().clipboard;
 
+  useEffect(() => {
+    return subscribeLocalMount(() => {
+      const info = getLocalMountInfo();
+      setLocalMount(info);
+      if (!info) {
+        setLocalEntries([]);
+        setLocalError(null);
+      }
+    });
+  }, []);
+
+  useEffect(() => {
+    if (inLocal && !localMount) {
+      setHistory(['/home/user']);
+      setHistIdx(0);
+      return;
+    }
+    if (!inLocal) return;
+    let cancelled = false;
+    setLocalLoading(true);
+    setLocalError(null);
+    void listLocalDir(cwd)
+      .then((list) => {
+        if (!cancelled) {
+          setLocalEntries(list);
+          setLocalLoading(false);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setLocalEntries([]);
+          setLocalError(err instanceof Error ? err.message : String(err));
+          setLocalLoading(false);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [cwd, inLocal, localMount, localTick]);
+
   const entries = useMemo<VfsNode[]>(() => {
+    if (inLocal) {
+      const q = filter.trim().toLowerCase();
+      return q ? localEntries.filter((item) => item.name.toLowerCase().includes(q)) : localEntries;
+    }
     try {
       const list = kernel.vfs
         .readdir(cwd)
@@ -89,11 +161,11 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       return [];
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd, vfsVersion, filter]);
+  }, [cwd, inLocal, localEntries, vfsVersion, filter]);
 
   const navigate = (nextPath: string) => {
     if (nextPath === cwd) return;
-    if (!kernel.vfs.exists(nextPath)) return;
+    if (!isLocalPath(nextPath) && !kernel.vfs.exists(nextPath)) return;
     const nextHist = history.slice(0, histIdx + 1);
     nextHist.push(nextPath);
     setHistory(nextHist);
@@ -102,7 +174,38 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     setLastSelectedPath(null);
     setRenamingPath(null);
     setFilter('');
-    kernel.setWindowTitle(win.id, `${basename(nextPath) === '/' ? 'Root' : basename(nextPath)} — File Explorer`);
+    const titleBase = isLocalPath(nextPath)
+      ? basenameLocalPath(nextPath)
+      : basename(nextPath) === '/'
+        ? 'Root'
+        : basename(nextPath);
+    kernel.setWindowTitle(win.id, `${titleBase} — File Explorer`);
+  };
+
+  const handleMountLocal = async () => {
+    if (!isLocalMountSupported()) {
+      kernel.notify(
+        'Browser unsupported',
+        'Mounting a real PC folder uses the File System Access API (Chrome, Edge, Chromium over HTTPS or localhost). You can still drag files in or click Import.',
+        'warning',
+        'explorer',
+      );
+      return;
+    }
+    try {
+      const info = await mountLocalFolder();
+      if (info) {
+        kernel.notify(
+          'PC folder mounted',
+          `Browsing ${info.name}. Edits save directly back to disk.`,
+          'success',
+          'explorer',
+        );
+        navigate(info.rootPath);
+      }
+    } catch (err) {
+      kernel.notify('Mount failed', err instanceof Error ? err.message : String(err), 'error', 'explorer');
+    }
   };
 
   const goBack = () => {
@@ -112,7 +215,11 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     if (histIdx < history.length - 1) setHistIdx(histIdx + 1);
   };
   const goUp = () => {
-    if (cwd !== '/') navigate(dirname(cwd));
+    if (inLocal) {
+      if (cwd !== LOCAL_ROOT_PATH) navigate(dirnameLocalPath(cwd));
+    } else if (cwd !== '/') {
+      navigate(dirname(cwd));
+    }
   };
 
   const selectItem = (e: React.MouseEvent, node: VfsNode) => {
@@ -137,6 +244,23 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   };
 
   const createFolder = async () => {
+    if (inLocal) {
+      const names = new Set(localEntries.map((n) => n.name));
+      let idx = 1;
+      let candidate = 'New Folder';
+      while (names.has(candidate)) {
+        idx += 1;
+        candidate = `New Folder ${idx}`;
+      }
+      try {
+        await createLocalFolder(cwd, candidate);
+        setLocalTick((t) => t + 1);
+        kernel.notify('Folder created', `Created ${candidate} on disk.`, 'success', 'explorer');
+      } catch (err) {
+        kernel.notify('Create failed', err instanceof Error ? err.message : String(err), 'error', 'explorer');
+      }
+      return;
+    }
     let idx = 1;
     let candidate = joinPath(cwd, 'New Folder');
     while (kernel.vfs.exists(candidate)) {
@@ -150,6 +274,23 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   };
 
   const createFile = async () => {
+    if (inLocal) {
+      const names = new Set(localEntries.map((n) => n.name));
+      let idx = 1;
+      let candidate = 'untitled.txt';
+      while (names.has(candidate)) {
+        idx += 1;
+        candidate = `untitled-${idx}.txt`;
+      }
+      try {
+        await createLocalFile(cwd, candidate);
+        setLocalTick((t) => t + 1);
+        kernel.notify('File created', `Created ${candidate} on disk.`, 'success', 'explorer');
+      } catch (err) {
+        kernel.notify('Create failed', err instanceof Error ? err.message : String(err), 'error', 'explorer');
+      }
+      return;
+    }
     let idx = 1;
     let candidate = joinPath(cwd, 'untitled.txt');
     while (kernel.vfs.exists(candidate)) {
@@ -179,6 +320,10 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const deletePaths = async (paths: string[]) => {
     if (paths.length === 0) return;
+    if (inLocal) {
+      setConfirmLocalDelete(paths);
+      return;
+    }
     try {
       for (const p of paths) {
         if (inTrash) {
@@ -243,9 +388,34 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     );
   };
 
+  const confirmDeleteLocal = async (paths: string[]) => {
+    try {
+      for (const p of paths) {
+        await deleteLocalEntry(p);
+      }
+      setSelectedPaths([]);
+      setLocalTick((t) => t + 1);
+      kernel.notify(
+        'Deleted from disk',
+        `Removed ${paths.length} item${paths.length === 1 ? '' : 's'} from your PC folder.`,
+        'info',
+        'explorer',
+      );
+    } catch (err) {
+      kernel.notify('Delete failed', err instanceof Error ? err.message : String(err), 'error', 'explorer');
+    }
+  };
+
   const openNode = (node: VfsNode) => {
     if (node.type === 'directory') {
       navigate(node.path);
+    } else if (isLocalPath(node.path)) {
+      const lower = node.path.toLowerCase();
+      if (isImageFile(lower) || isAudioFile(lower) || isVideoFile(lower) || isPdfFile(lower)) {
+        kernel.openApp('gallery', { filePath: node.path });
+      } else {
+        kernel.openApp('editor', { filePath: node.path });
+      }
     } else {
       kernel.openPath(node.path);
     }
@@ -288,25 +458,25 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if ((e.target as HTMLElement).tagName === 'INPUT') return;
-    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedPaths.length > 0 && !inTrash) {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c' && selectedPaths.length > 0 && !inTrash && !inLocal) {
       e.preventDefault();
       kernel.setClipboard('copy', selectedPaths);
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selectedPaths.length > 0 && !inTrash) {
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x' && selectedPaths.length > 0 && !inTrash && !inLocal) {
       e.preventDefault();
       kernel.setClipboard('cut', selectedPaths);
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !inTrash) {
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v' && !inTrash && !inLocal) {
       e.preventDefault();
       void kernel.pasteClipboard(cwd);
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       setSelectedPaths(entries.map((item) => item.path));
-    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !inLocal) {
       e.preventDefault();
       void kernel.undoLastFileOp();
     } else if (e.key === 'Delete' && selectedPaths.length > 0) {
       e.preventDefault();
       void deletePaths(selectedPaths);
-    } else if (e.key === 'F2' && selectedPaths.length === 1 && !inTrash) {
+    } else if (e.key === 'F2' && selectedPaths.length === 1 && !inTrash && !inLocal) {
       e.preventDefault();
       const target = selectedPaths[0];
       setRenamingPath(target);
@@ -319,6 +489,32 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     e.stopPropagation();
     const activePaths = selectedPaths.includes(node.path) ? selectedPaths : [node.path];
     if (!selectedPaths.includes(node.path)) setSelectedPaths([node.path]);
+    if (inLocal) {
+      setMenu({
+        x: e.clientX,
+        y: e.clientY,
+        entries: [
+          { id: 'open', label: 'Open', onSelect: () => openNode(node) },
+          ...(node.type === 'file'
+            ? [
+                {
+                  id: 'download-local',
+                  label: 'Download Copy',
+                  onSelect: () => void downloadLocalFileToHost(node.path),
+                },
+              ]
+            : []),
+          {
+            id: 'delete-local',
+            label: activePaths.length > 1 ? `Delete ${activePaths.length} from Disk` : 'Delete from Disk',
+            danger: true,
+            dividerBefore: true,
+            onSelect: () => setConfirmLocalDelete(activePaths),
+          },
+        ],
+      });
+      return;
+    }
     if (inTrash) {
       setMenu({
         x: e.clientX,
@@ -448,7 +644,14 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     });
   };
 
-  const crumbs = cwd === '/' ? [] : cwd.split('/').filter(Boolean);
+  const crumbs = inLocal
+    ? cwd
+        .slice('local:'.length)
+        .split('/')
+        .filter(Boolean)
+    : cwd === '/'
+      ? []
+      : cwd.split('/').filter(Boolean);
   const selectedNodes = entries.filter((n) => selectedPaths.includes(n.path));
   const selectedNode = selectedNodes.length === 1 ? selectedNodes[0] : null;
 
@@ -458,6 +661,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       tabIndex={0}
       onKeyDown={handleKeyDown}
       onDragOver={(e) => {
+        if (inLocal) return;
         if (
           !e.dataTransfer.types.includes('Files') &&
           !e.dataTransfer.types.includes(AKOS_DRAG_MIME)
@@ -469,13 +673,16 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         if (e.dataTransfer.types.includes('Files') && !dragOver) setDragOver(true);
       }}
       onDragLeave={(e) => {
+        if (inLocal) return;
         e.stopPropagation();
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
           setDragOver(false);
           setDropTargetDir(null);
         }
       }}
-      onDrop={(e) => void handleDropOnDir(e, cwd)}
+      onDrop={(e) => {
+        if (!inLocal) void handleDropOnDir(e, cwd);
+      }}
     >
       <aside className="explorer__sidebar">
         <div className="explorer__sidebar-title">Places</div>
@@ -508,6 +715,48 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             </button>
           );
         })}
+
+        <div className="explorer__sidebar-sep" />
+        <div className="explorer__sidebar-title">Local PC</div>
+        {localMount && (
+          <div className="explorer__local-row">
+            <button
+              type="button"
+              className={`explorer__place ${inLocal ? 'explorer__place--active' : ''}`}
+              onClick={() => navigate(localMount.rootPath)}
+              title={`Browse mounted PC folder: ${localMount.name}`}
+            >
+              <Laptop size={15} />
+              <span>{localMount.name}</span>
+            </button>
+            <button
+              type="button"
+              className="explorer__unmount-btn"
+              onClick={() => {
+                unmountLocalFolder();
+                if (inLocal) navigate('/home/user');
+                kernel.notify('Folder unmounted', `Disconnected ${localMount.name}.`, 'info', 'explorer');
+              }}
+              title="Unmount PC folder"
+              aria-label="Unmount PC folder"
+            >
+              <X size={12} />
+            </button>
+          </div>
+        )}
+        <button
+          type="button"
+          className="explorer__place"
+          onClick={() => void handleMountLocal()}
+          title={
+            isLocalMountSupported()
+              ? 'Open a real folder from your computer directly inside AKOS'
+              : 'Requires Chrome, Edge, or Chromium with File System Access API'
+          }
+        >
+          <FolderPlus size={15} />
+          <span>{localMount ? 'Switch Folder…' : 'Mount PC Folder…'}</span>
+        </button>
       </aside>
 
       <div className="explorer__main">
@@ -519,25 +768,52 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             <button type="button" className="icon-btn" onClick={goForward} disabled={histIdx >= history.length - 1} title="Forward">
               <ArrowRight size={15} />
             </button>
-            <button type="button" className="icon-btn" onClick={goUp} disabled={cwd === '/'} title="Up">
+            <button type="button" className="icon-btn" onClick={goUp} disabled={inLocal ? cwd === LOCAL_ROOT_PATH : cwd === '/'} title="Up">
               <ArrowUp size={15} />
             </button>
-            <button type="button" className="icon-btn" onClick={() => setFilter('')} title="Refresh">
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => {
+                setFilter('');
+                if (inLocal) setLocalTick((t) => t + 1);
+              }}
+              title="Refresh"
+            >
               <RefreshCw size={14} />
             </button>
           </div>
 
           <div className="explorer__breadcrumbs">
-            <button type="button" onClick={() => navigate('/')}>/</button>
-            {crumbs.map((part, idx) => {
-              const target = '/' + crumbs.slice(0, idx + 1).join('/');
-              return (
-                <span key={target} className="explorer__crumb">
-                  <ChevronRight size={12} />
-                  <button type="button" onClick={() => navigate(target)}>{part}</button>
-                </span>
-              );
-            })}
+            {inLocal ? (
+              <>
+                <button type="button" onClick={() => navigate(LOCAL_ROOT_PATH)}>
+                  {localMount?.name ?? 'Local PC'}
+                </button>
+                {crumbs.map((part, idx) => {
+                  const target = joinLocalPath(LOCAL_ROOT_PATH, crumbs.slice(0, idx + 1).join('/'));
+                  return (
+                    <span key={target} className="explorer__crumb">
+                      <ChevronRight size={12} />
+                      <button type="button" onClick={() => navigate(target)}>{part}</button>
+                    </span>
+                  );
+                })}
+              </>
+            ) : (
+              <>
+                <button type="button" onClick={() => navigate('/')}>/</button>
+                {crumbs.map((part, idx) => {
+                  const target = '/' + crumbs.slice(0, idx + 1).join('/');
+                  return (
+                    <span key={target} className="explorer__crumb">
+                      <ChevronRight size={12} />
+                      <button type="button" onClick={() => navigate(target)}>{part}</button>
+                    </span>
+                  );
+                })}
+              </>
+            )}
           </div>
 
           <div className="explorer__search">
@@ -586,11 +862,13 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                 <FilePlus2 size={14} />
                 <span>File</span>
               </button>
-              <button type="button" className="tool-btn" onClick={() => fileInputRef.current?.click()} title="Import files from your PC into AKOS">
-                <Upload size={14} />
-                <span>Import</span>
-              </button>
-              {kernel.getSnapshot().undoCount > 0 && (
+              {!inLocal && (
+                <button type="button" className="tool-btn" onClick={() => fileInputRef.current?.click()} title="Import files from your PC into AKOS">
+                  <Upload size={14} />
+                  <span>Import</span>
+                </button>
+              )}
+              {!inLocal && kernel.getSnapshot().undoCount > 0 && (
                 <button
                   type="button"
                   className="tool-btn"
@@ -601,7 +879,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                   <span>Undo</span>
                 </button>
               )}
-              {clipboard && clipboard.paths.length > 0 && (
+              {!inLocal && clipboard && clipboard.paths.length > 0 && (
                 <button type="button" className="tool-btn tool-btn--primary" onClick={() => void kernel.pasteClipboard(cwd)} title={`Paste ${clipboard.paths.length} item(s)`}>
                   <ClipboardPaste size={14} />
                   <span>Paste ({clipboard.paths.length})</span>
@@ -612,15 +890,19 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                   type="button"
                   className="tool-btn"
                   onClick={() => {
-                    downloadVfsNodeToHost(selectedNode);
-                    kernel.notify('Downloaded', `Saved ${selectedNode.name} to your computer.`, 'success', 'explorer');
+                    if (inLocal) {
+                      void downloadLocalFileToHost(selectedNode.path);
+                    } else {
+                      downloadVfsNodeToHost(selectedNode);
+                      kernel.notify('Downloaded', `Saved ${selectedNode.name} to your computer.`, 'success', 'explorer');
+                    }
                   }}
                 >
                   <Download size={14} />
                   <span>Download</span>
                 </button>
               )}
-              {selectedNode && selectedNode.type === 'directory' && (
+              {!inLocal && selectedNode && selectedNode.type === 'directory' && (
                 <button
                   type="button"
                   className="tool-btn"
@@ -669,12 +951,16 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         </div>
 
         <div
-          data-akos-drop-dir={cwd}
+          data-akos-drop-dir={inLocal ? undefined : cwd}
           className={`explorer__content explorer__content--${view}`}
           onClick={() => setSelectedPaths([])}
-          onContextMenu={openBgMenu}
+          onContextMenu={inLocal ? undefined : openBgMenu}
         >
-          {entries.length === 0 ? (
+          {localLoading ? (
+            <div className="explorer__empty">Loading local PC folder…</div>
+          ) : localError ? (
+            <div className="explorer__empty">Could not read local folder: {localError}</div>
+          ) : entries.length === 0 ? (
             <div className="explorer__empty">
               {filter
                 ? 'No matching items in this directory.'
@@ -837,6 +1123,20 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
           onConfirm={() => {
             setConfirmEmptyTrash(false);
             void emptyTrash();
+          }}
+        />
+      )}
+
+      {confirmLocalDelete && (
+        <ConfirmModal
+          title="Delete from real PC disk?"
+          body={`This will permanently delete ${confirmLocalDelete.length} item${confirmLocalDelete.length === 1 ? '' : 's'} from your mounted folder (not the Recycle Bin).`}
+          confirmLabel="Delete Permanently"
+          onCancel={() => setConfirmLocalDelete(null)}
+          onConfirm={() => {
+            const targets = confirmLocalDelete;
+            setConfirmLocalDelete(null);
+            void confirmDeleteLocal(targets);
           }}
         />
       )}

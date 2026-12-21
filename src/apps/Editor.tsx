@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { CodeMirrorEditor, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
 import { kernel } from '../kernel/kernel';
+import {
+  basenameLocalPath,
+  isLocalPath,
+  readLocalTextFile,
+  writeLocalTextFile,
+} from '../kernel/localMount';
 import type { WindowState } from '../kernel/types';
 import { basename, joinPath, normalizePath } from '../kernel/vfs';
 
@@ -28,6 +34,7 @@ interface EditorTab {
   content: string;
   savedContent: string;
   preview: boolean;
+  loadingLocal?: boolean;
 }
 
 function getRunCommand(filePath: string): string | null {
@@ -156,8 +163,9 @@ function MarkdownPreview({ source }: { source: string }) {
 }
 
 function makeTab(filePath: string | null): EditorTab {
+  const local = isLocalPath(filePath);
   let content = '';
-  if (filePath) {
+  if (filePath && !local) {
     try {
       content = kernel.vfs.readFile(filePath);
     } catch {
@@ -170,6 +178,7 @@ function makeTab(filePath: string | null): EditorTab {
     content,
     savedContent: content,
     preview: Boolean(filePath?.toLowerCase().endsWith('.md')),
+    loadingLocal: local,
   };
 }
 
@@ -186,10 +195,51 @@ export function Editor({ win, vfsVersion }: EditorProps) {
 
   const activeTab = tabs.find((t) => t.id === activeId) ?? tabs[0];
   const isDirty = activeTab ? activeTab.content !== activeTab.savedContent : false;
-  const activeName = activeTab?.filePath ? basename(activeTab.filePath) : 'Untitled';
+  const activeName = activeTab?.filePath
+    ? isLocalPath(activeTab.filePath)
+      ? basenameLocalPath(activeTab.filePath)
+      : basename(activeTab.filePath)
+    : 'Untitled';
   const isMarkdown = (activeTab?.filePath ?? saveAsInput).toLowerCase().endsWith('.md');
-  const runnableCmd = activeTab?.filePath ? getRunCommand(activeTab.filePath) : null;
+  const runnableCmd =
+    activeTab?.filePath && !isLocalPath(activeTab.filePath)
+      ? getRunCommand(activeTab.filePath)
+      : null;
   const theme = kernel.getSnapshot().settings.theme;
+
+  useEffect(() => {
+    const pending = tabs.filter((t) => t.loadingLocal && isLocalPath(t.filePath));
+    if (pending.length === 0) return;
+    let cancelled = false;
+    for (const tab of pending) {
+      void readLocalTextFile(tab.filePath!)
+        .then((text) => {
+          if (cancelled) return;
+          setTabs((prev) =>
+            prev.map((t) =>
+              t.id === tab.id
+                ? { ...t, content: text, savedContent: text, loadingLocal: false }
+                : t,
+            ),
+          );
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setTabs((prev) =>
+            prev.map((t) => (t.id === tab.id ? { ...t, loadingLocal: false } : t)),
+          );
+          kernel.notify(
+            'Read failed',
+            err instanceof Error ? err.message : String(err),
+            'error',
+            'editor',
+          );
+        });
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [tabs]);
 
   useEffect(() => {
     kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${activeName} — Notes & Code`);
@@ -218,6 +268,16 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     if (!dest) {
       setShowSaveAs(true);
       setSaveAsInput('/home/user/Documents/note.txt');
+      return;
+    }
+    if (isLocalPath(dest)) {
+      try {
+        await writeLocalTextFile(dest, activeTab.content);
+        updateActiveTab({ savedContent: activeTab.content });
+        kernel.notify('Saved to PC', `Wrote ${basenameLocalPath(dest)} directly to disk.`, 'success', 'editor');
+      } catch (err) {
+        kernel.notify('Save failed', err instanceof Error ? err.message : String(err), 'error', 'editor');
+      }
       return;
     }
     const norm = normalizePath(dest);
@@ -282,7 +342,11 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = activeTab.filePath ? basename(activeTab.filePath) : 'akos-note.txt';
+    a.download = activeTab.filePath
+      ? isLocalPath(activeTab.filePath)
+        ? basenameLocalPath(activeTab.filePath)
+        : basename(activeTab.filePath)
+      : 'akos-note.txt';
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -304,7 +368,11 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       <div className="editor__tabs">
         {tabs.map((tab) => {
           const dirty = tab.content !== tab.savedContent;
-          const label = tab.filePath ? basename(tab.filePath) : 'Untitled';
+          const label = tab.filePath
+            ? isLocalPath(tab.filePath)
+              ? basenameLocalPath(tab.filePath)
+              : basename(tab.filePath)
+            : 'Untitled';
           return (
             <div
               key={tab.id}

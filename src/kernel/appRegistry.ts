@@ -143,10 +143,14 @@ export function getAppManifest(id: AppId): AppManifest {
 
 export function resolveAppForFile(path: string): AppId {
   const lower = path.toLowerCase();
-  if (isImageFile(lower) || isAudioFile(lower) || isVideoFile(lower)) {
+  if (isImageFile(lower) || isAudioFile(lower) || isVideoFile(lower) || isPdfFile(lower)) {
     return 'gallery';
   }
   return 'editor';
+}
+
+export function isPdfFile(path: string): boolean {
+  return /\.pdf$/i.test(path);
 }
 
 export function isAudioFile(path: string): boolean {

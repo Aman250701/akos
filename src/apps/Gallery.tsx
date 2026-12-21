@@ -3,6 +3,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Download,
+  FileText,
   Film,
   Grid2x2,
   Music2,
@@ -14,14 +15,21 @@ import {
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
-import { isAudioFile, isImageFile, isVideoFile } from '../kernel/appRegistry';
+import { isAudioFile, isImageFile, isPdfFile, isVideoFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
+import {
+  basenameLocalPath,
+  downloadLocalFileToHost,
+  isLocalPath,
+  readLocalFileBlob,
+} from '../kernel/localMount';
 import type { VfsNode, WindowState } from '../kernel/types';
 import {
   TRASH_DIR,
   downloadVfsNodeToHost,
   formatBytes,
   importHostFilesToVfs,
+  vfsContentToBlob,
 } from '../kernel/vfs';
 
 interface GalleryProps {
@@ -29,13 +37,20 @@ interface GalleryProps {
   vfsVersion: number;
 }
 
-type FilterKind = 'all' | 'image' | 'audio' | 'video';
+type FilterKind = 'all' | 'image' | 'audio' | 'video' | 'pdf';
 
 export function Gallery({ win, vfsVersion }: GalleryProps) {
   const [filter, setFilter] = useState<FilterKind>('all');
   const [activePath, setActivePath] = useState<string | null>(win.launchArgs?.filePath ?? null);
   const [zoom, setZoom] = useState(1);
   const [slideshow, setSlideshow] = useState(false);
+  const [localBlob, setLocalBlob] = useState<{
+    path: string;
+    url: string;
+    name: string;
+    size: number;
+  } | null>(null);
+  const [vfsBlobUrl, setVfsBlobUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   const items = useMemo<VfsNode[]>(() => {
@@ -45,17 +60,76 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
         (n) =>
           n.type === 'file' &&
           !n.path.startsWith(`${TRASH_DIR}`) &&
-          (isImageFile(n.path) || isAudioFile(n.path) || isVideoFile(n.path)),
+          (isImageFile(n.path) || isAudioFile(n.path) || isVideoFile(n.path) || isPdfFile(n.path)),
       );
     if (filter === 'image') return all.filter((n) => isImageFile(n.path));
     if (filter === 'audio') return all.filter((n) => isAudioFile(n.path));
     if (filter === 'video') return all.filter((n) => isVideoFile(n.path));
+    if (filter === 'pdf') return all.filter((n) => isPdfFile(n.path));
     return all;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vfsVersion, filter]);
 
-  const activeIdx = activePath ? items.findIndex((n) => n.path === activePath) : -1;
+  const activeIsLocal = isLocalPath(activePath);
+  const activeIdx = !activeIsLocal && activePath ? items.findIndex((n) => n.path === activePath) : -1;
   const activeNode = activeIdx >= 0 ? items[activeIdx] : null;
+  const displayPath = activeIsLocal ? activePath : activeNode?.path ?? null;
+  const displayName = activeIsLocal
+    ? basenameLocalPath(activePath!)
+    : activeNode?.name ?? '';
+  const displaySize = activeIsLocal
+    ? localBlob?.path === activePath
+      ? localBlob.size
+      : 0
+    : activeNode?.size ?? 0;
+
+  useEffect(() => {
+    if (!activeIsLocal || !activePath) {
+      setLocalBlob((prev) => {
+        if (prev) URL.revokeObjectURL(prev.url);
+        return null;
+      });
+      return;
+    }
+    let cancelled = false;
+    let createdUrl: string | null = null;
+    void readLocalFileBlob(activePath)
+      .then((res) => {
+        if (cancelled) return;
+        createdUrl = URL.createObjectURL(res.blob);
+        setLocalBlob((prev) => {
+          if (prev) URL.revokeObjectURL(prev.url);
+          return { path: activePath, url: createdUrl!, name: res.name, size: res.size };
+        });
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          kernel.notify('Open failed', err instanceof Error ? err.message : String(err), 'error', 'gallery');
+        }
+      });
+    return () => {
+      cancelled = true;
+      if (createdUrl) URL.revokeObjectURL(createdUrl);
+    };
+  }, [activeIsLocal, activePath]);
+
+  useEffect(() => {
+    if (!activeNode || !isPdfFile(activeNode.path)) {
+      setVfsBlobUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(vfsContentToBlob(activeNode));
+    setVfsBlobUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [activeNode]);
+
+  const activeMediaSrc = activeIsLocal
+    ? localBlob?.path === activePath
+      ? localBlob.url
+      : ''
+    : activeNode && isPdfFile(activeNode.path)
+      ? vfsBlobUrl ?? ''
+      : activeNode?.content ?? '';
 
   useEffect(() => {
     if (!slideshow || !activeNode || items.length < 2) return;
@@ -101,7 +175,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
       }}
     >
       <div className="gallery__toolbar">
-        {activeNode ? (
+        {displayPath ? (
           <button
             type="button"
             className="tool-btn"
@@ -116,14 +190,14 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
           </button>
         ) : (
           <div className="seg-toggle">
-            {(['all', 'image', 'audio', 'video'] as const).map((k) => (
+            {(['all', 'image', 'audio', 'video', 'pdf'] as const).map((k) => (
               <button
                 key={k}
                 type="button"
                 className={filter === k ? 'active' : ''}
                 onClick={() => setFilter(k)}
               >
-                {k}
+                {k === 'pdf' ? 'PDF' : k}
               </button>
             ))}
           </div>
@@ -131,7 +205,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
 
         <div className="explorer__spacer" />
 
-        {activeNode && isImageFile(activeNode.path) && (
+        {displayPath && isImageFile(displayPath) && (
           <>
             <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} title="Zoom out">
               <ZoomOut size={14} />
@@ -140,48 +214,57 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
             <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.min(3, z + 0.25))} title="Zoom in">
               <ZoomIn size={14} />
             </button>
-            <button
-              type="button"
-              className={`tool-btn ${slideshow ? 'tool-btn--active' : ''}`}
-              onClick={() => setSlideshow((v) => !v)}
-              title="Toggle slideshow"
-            >
-              {slideshow ? <Pause size={13} /> : <Play size={13} />}
-              <span>{slideshow ? 'Pause' : 'Slideshow'}</span>
-            </button>
-            <button
-              type="button"
-              className="tool-btn"
-              onClick={() => kernel.openApp('paint', { filePath: activeNode.path })}
-            >
-              <Palette size={13} />
-              <span>Edit</span>
-            </button>
+            {!activeIsLocal && (
+              <>
+                <button
+                  type="button"
+                  className={`tool-btn ${slideshow ? 'tool-btn--active' : ''}`}
+                  onClick={() => setSlideshow((v) => !v)}
+                  title="Toggle slideshow"
+                >
+                  {slideshow ? <Pause size={13} /> : <Play size={13} />}
+                  <span>{slideshow ? 'Pause' : 'Slideshow'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="tool-btn"
+                  onClick={() => activeNode && kernel.openApp('paint', { filePath: activeNode.path })}
+                >
+                  <Palette size={13} />
+                  <span>Edit</span>
+                </button>
+              </>
+            )}
           </>
         )}
 
-        {activeNode && (
+        {displayPath && (
           <>
             <button
               type="button"
               className="tool-btn"
-              onClick={() => downloadVfsNodeToHost(activeNode)}
+              onClick={() => {
+                if (activeIsLocal) void downloadLocalFileToHost(displayPath);
+                else if (activeNode) downloadVfsNodeToHost(activeNode);
+              }}
             >
               <Download size={13} />
               <span>Download</span>
             </button>
-            <button
-              type="button"
-              className="tool-btn tool-btn--danger"
-              onClick={() => {
-                void kernel.vfs.moveToTrash(activeNode.path).then(() => {
-                  setActivePath(null);
-                  kernel.notify('Moved to Recycle Bin', activeNode.name, 'info', 'gallery');
-                });
-              }}
-            >
-              <Trash2 size={13} />
-            </button>
+            {activeNode && (
+              <button
+                type="button"
+                className="tool-btn tool-btn--danger"
+                onClick={() => {
+                  void kernel.vfs.moveToTrash(activeNode.path).then(() => {
+                    setActivePath(null);
+                    kernel.notify('Moved to Recycle Bin', activeNode.name, 'info', 'gallery');
+                  });
+                }}
+              >
+                <Trash2 size={13} />
+              </button>
+            )}
           </>
         )}
 
@@ -193,7 +276,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
           ref={fileRef}
           type="file"
           multiple
-          accept="image/*,audio/*,video/*"
+          accept="image/*,audio/*,video/*,application/pdf"
           hidden
           onChange={(e) => {
             if (e.target.files?.length) void handleImport(e.target.files);
@@ -202,37 +285,48 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
         />
       </div>
 
-      {activeNode ? (
+      {displayPath ? (
         <div className="gallery__stage">
-          {items.length > 1 && (
+          {!activeIsLocal && items.length > 1 && (
             <button type="button" className="gallery__nav gallery__nav--prev" onClick={() => step(-1)} aria-label="Previous item">
               <ChevronLeft size={20} />
             </button>
           )}
 
           <div className="gallery__viewer">
-            {isImageFile(activeNode.path) && (
+            {isImageFile(displayPath) && activeMediaSrc && (
               <img
-                src={activeNode.content ?? ''}
-                alt={activeNode.name}
+                src={activeMediaSrc}
+                alt={displayName}
                 className="gallery__image"
                 style={{ transform: `scale(${zoom})` }}
               />
             )}
-            {isAudioFile(activeNode.path) && (
+            {isAudioFile(displayPath) && activeMediaSrc && (
               <div className="gallery__audio-card">
                 <Music2 size={46} className="gallery__audio-icon" />
-                <div className="strong">{activeNode.name}</div>
-                <div className="muted small mono">{formatBytes(activeNode.size)}</div>
-                <audio controls autoPlay src={activeNode.content ?? ''} className="gallery__audio" />
+                <div className="strong">{displayName}</div>
+                <div className="muted small mono">{formatBytes(displaySize)}</div>
+                <audio controls autoPlay src={activeMediaSrc} className="gallery__audio" />
               </div>
             )}
-            {isVideoFile(activeNode.path) && (
-              <video controls autoPlay src={activeNode.content ?? ''} className="gallery__video" />
+            {isVideoFile(displayPath) && activeMediaSrc && (
+              <video controls autoPlay src={activeMediaSrc} className="gallery__video" />
+            )}
+            {isPdfFile(displayPath) && (
+              activeMediaSrc ? (
+                <iframe
+                  src={activeMediaSrc}
+                  title={displayName}
+                  className="gallery__pdf"
+                />
+              ) : (
+                <div className="explorer__empty">Loading PDF preview…</div>
+              )
             )}
           </div>
 
-          {items.length > 1 && (
+          {!activeIsLocal && items.length > 1 && (
             <button type="button" className="gallery__nav gallery__nav--next" onClick={() => step(1)} aria-label="Next item">
               <ChevronRight size={20} />
             </button>
@@ -242,7 +336,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
         <div className="gallery__body">
           {items.length === 0 ? (
             <div className="explorer__empty">
-              No media found. Click Import to add images, audio (.mp3/.wav), or video (.mp4/.webm).
+              No media found. Click Import to add images, audio (.mp3/.wav), video (.mp4/.webm), or PDF documents.
             </div>
           ) : (
             <div className="gallery__grid">
@@ -262,6 +356,12 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
                     )}
                     {isAudioFile(item.path) && <Music2 size={32} className="gallery__media-icon" />}
                     {isVideoFile(item.path) && <Film size={32} className="gallery__media-icon" />}
+                    {isPdfFile(item.path) && (
+                      <div className="gallery__pdf-thumb">
+                        <FileText size={32} className="gallery__media-icon" />
+                        <span className="gallery__pdf-badge">PDF</span>
+                      </div>
+                    )}
                   </div>
                   <div className="gallery__meta">
                     <span className="gallery__name">{item.name}</span>
@@ -275,8 +375,8 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
       )}
 
       <footer className="editor__status">
-        <span>{activeNode ? activeNode.path : `${items.length} media item${items.length === 1 ? '' : 's'}`}</span>
-        <span className="muted">{activeNode ? formatBytes(activeNode.size) : 'Pictures · Downloads · Home'}</span>
+        <span>{displayPath ? displayPath : `${items.length} media item${items.length === 1 ? '' : 's'}`}</span>
+        <span className="muted">{displayPath ? formatBytes(displaySize) : 'Pictures · Documents · Downloads · Home'}</span>
       </footer>
     </div>
   );
