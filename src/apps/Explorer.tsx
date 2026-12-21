@@ -19,8 +19,10 @@ import {
   Search,
   Server,
   Trash2,
+  Undo2,
   Upload,
 } from 'lucide-react';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { ContextMenu } from '../components/ContextMenu';
 import { FileTypeIcon } from '../components/AppIcon';
 import { kernel } from '../kernel/kernel';
@@ -66,6 +68,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [renameValue, setRenameValue] = useState('');
   const [dragOver, setDragOver] = useState(false);
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
     null,
   );
@@ -167,6 +170,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     if (!trimmed || trimmed.includes('/') || trimmed === basename(oldPath)) return;
     try {
       const next = await kernel.vfs.rename(oldPath, joinPath(dirname(oldPath), trimmed));
+      kernel.pushUndo({ kind: 'rename', from: oldPath, to: next.path, label: basename(oldPath) });
       setSelectedPaths([next.path]);
     } catch (err) {
       kernel.notify('Rename failed', err instanceof Error ? err.message : String(err), 'error');
@@ -180,7 +184,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         if (inTrash) {
           await kernel.vfs.deleteFromTrash(p);
         } else if (p.startsWith('/home/user/') && p !== TRASH_DIR) {
-          await kernel.vfs.moveToTrash(p);
+          const moved = await kernel.vfs.moveToTrash(p);
+          kernel.pushUndo({ kind: 'trash', trashPath: moved.path, originalPath: p, label: basename(p) });
         } else {
           await kernel.vfs.delete(p, true);
         }
@@ -295,6 +300,9 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
       e.preventDefault();
       setSelectedPaths(entries.map((item) => item.path));
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      void kernel.undoLastFileOp();
     } else if (e.key === 'Delete' && selectedPaths.length > 0) {
       e.preventDefault();
       void deletePaths(selectedPaths);
@@ -551,7 +559,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                 <RotateCcw size={14} />
                 <span>Restore All</span>
               </button>
-              <button type="button" className="tool-btn tool-btn--danger" disabled={entries.length === 0} onClick={() => void emptyTrash()}>
+              <button type="button" className="tool-btn tool-btn--danger" disabled={entries.length === 0} onClick={() => setConfirmEmptyTrash(true)}>
                 <Trash2 size={14} />
                 <span>Empty Trash</span>
               </button>
@@ -582,6 +590,17 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                 <Upload size={14} />
                 <span>Import</span>
               </button>
+              {kernel.getSnapshot().undoCount > 0 && (
+                <button
+                  type="button"
+                  className="tool-btn"
+                  onClick={() => void kernel.undoLastFileOp()}
+                  title="Undo last file move, rename, or trash (Ctrl+Z)"
+                >
+                  <Undo2 size={14} />
+                  <span>Undo</span>
+                </button>
+              )}
               {clipboard && clipboard.paths.length > 0 && (
                 <button type="button" className="tool-btn tool-btn--primary" onClick={() => void kernel.pasteClipboard(cwd)} title={`Paste ${clipboard.paths.length} item(s)`}>
                   <ClipboardPaste size={14} />
@@ -808,6 +827,19 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
           )}
         </footer>
       </div>
+
+      {confirmEmptyTrash && (
+        <ConfirmModal
+          title="Empty Recycle Bin?"
+          body="All items inside the Recycle Bin will be permanently deleted."
+          confirmLabel="Empty Recycle Bin"
+          onCancel={() => setConfirmEmptyTrash(false)}
+          onConfirm={() => {
+            setConfirmEmptyTrash(false);
+            void emptyTrash();
+          }}
+        />
+      )}
 
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} entries={menu.entries} onClose={() => setMenu(null)} />

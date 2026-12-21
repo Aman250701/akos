@@ -48,6 +48,10 @@ export interface VfsClipboard {
   paths: string[];
 }
 
+export type UndoEntry =
+  | { kind: 'rename'; from: string; to: string; label: string }
+  | { kind: 'trash'; trashPath: string; originalPath: string; label: string };
+
 export interface KernelState {
   booted: boolean;
   bootLogs: BootLogLine[];
@@ -58,6 +62,7 @@ export interface KernelState {
   notifications: NotificationItem[];
   notificationHistory: NotificationItem[];
   clipboard: VfsClipboard | null;
+  undoCount: number;
   vfsVersion: number;
   procVersion: number;
   bootTime: number;
@@ -77,6 +82,7 @@ export class AkosKernel {
   private telemetryTimer: number | null = null;
   private sessionSaveTimer: number | null = null;
   private bootStarted = false;
+  private undoStack: UndoEntry[] = [];
 
   private state: KernelState = {
     booted: false,
@@ -88,6 +94,7 @@ export class AkosKernel {
     notifications: [],
     notificationHistory: [],
     clipboard: null,
+    undoCount: 0,
     vfsVersion: 0,
     procVersion: 0,
     bootTime: Date.now(),
@@ -726,18 +733,54 @@ export class AkosKernel {
     return count;
   };
 
+  pushUndo = (entry: UndoEntry): void => {
+    this.undoStack = [...this.undoStack.slice(-29), entry];
+    this.setState({ undoCount: this.undoStack.length });
+  };
+
+  undoLastFileOp = async (): Promise<boolean> => {
+    const last = this.undoStack.pop();
+    this.setState({ undoCount: this.undoStack.length });
+    if (!last) {
+      this.notify('Nothing to undo', 'No recent file move, rename, or trash action.', 'info', 'explorer');
+      return false;
+    }
+    try {
+      if (last.kind === 'trash') {
+        if (!this.vfs.exists(last.trashPath)) {
+          this.notify('Cannot undo', `${last.label} is no longer in Recycle Bin.`, 'warning', 'explorer');
+          return false;
+        }
+        const restored = await this.vfs.restoreFromTrash(last.trashPath);
+        this.notify('Undone', `Restored ${basename(restored.path)}`, 'success', 'explorer');
+        return true;
+      }
+      if (!this.vfs.exists(last.to)) {
+        this.notify('Cannot undo', `${last.label} was moved or removed.`, 'warning', 'explorer');
+        return false;
+      }
+      await this.vfs.rename(last.to, last.from);
+      this.notify('Undone', `Reverted ${last.label}`, 'success', 'explorer');
+      return true;
+    } catch (err) {
+      this.notify('Undo failed', err instanceof Error ? err.message : String(err), 'error', 'explorer');
+      return false;
+    }
+  };
+
   movePathsToDir = async (paths: string[], targetDir: string): Promise<number> => {
     if (paths.length === 0 || targetDir === TRASH_DIR) {
       if (targetDir === TRASH_DIR) {
         let trashed = 0;
         for (const p of paths) {
           if (p.startsWith('/home/user/') && p !== TRASH_DIR && !p.startsWith(`${TRASH_DIR}/`)) {
-            await this.vfs.moveToTrash(p);
+            const moved = await this.vfs.moveToTrash(p);
+            this.pushUndo({ kind: 'trash', trashPath: moved.path, originalPath: p, label: basename(p) });
             trashed += 1;
           }
         }
         if (trashed > 0) {
-          this.notify('Moved to Recycle Bin', `Moved ${trashed} item${trashed === 1 ? '' : 's'}.`, 'info', 'explorer');
+          this.notify('Moved to Recycle Bin', `Moved ${trashed} item${trashed === 1 ? '' : 's'}. Press Ctrl+Z to undo.`, 'info', 'explorer');
         }
         return trashed;
       }
@@ -749,14 +792,15 @@ export class AkosKernel {
       if (dirname(src) === targetDir || src === targetDir || targetDir.startsWith(`${src}/`)) continue;
       const dest = joinPath(targetDir, basename(src));
       try {
-        await this.vfs.rename(src, dest);
+        const res = await this.vfs.rename(src, dest);
+        this.pushUndo({ kind: 'rename', from: src, to: res.path, label: basename(src) });
         moved += 1;
       } catch {
         // Skip invalid moves
       }
     }
     if (moved > 0) {
-      this.notify('Moved', `Moved ${moved} item${moved === 1 ? '' : 's'} to ${targetDir}.`, 'success', 'explorer');
+      this.notify('Moved', `Moved ${moved} item${moved === 1 ? '' : 's'} to ${targetDir}. Press Ctrl+Z to undo.`, 'success', 'explorer');
     }
     return moved;
   };

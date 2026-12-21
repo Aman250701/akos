@@ -8,6 +8,7 @@ import {
   RotateCcw,
   Upload,
 } from 'lucide-react';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { kernel } from '../kernel/kernel';
 import { ACCENTS, WALLPAPERS } from '../kernel/theme';
 import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
@@ -29,6 +30,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
   );
   const [userDraft, setUserDraft] = useState(settings.username);
   const [hostDraft, setHostDraft] = useState(settings.hostname);
+  const [confirmReset, setConfirmReset] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
 
   void vfsVersion;
@@ -361,7 +363,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
               <button
                 type="button"
                 className="btn btn--danger"
-                onClick={() => void kernel.resetSystem()}
+                onClick={() => setConfirmReset(true)}
               >
                 <RotateCcw size={14} />
                 <span>Reset AKOS</span>
@@ -407,6 +409,19 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
           </div>
         )}
       </div>
+
+      {confirmReset && (
+        <ConfirmModal
+          title="Factory Reset AKOS?"
+          body="All files in the virtual filesystem, saved settings, and installed plugins will be reset back to defaults. This cannot be undone."
+          confirmLabel="Reset AKOS"
+          onCancel={() => setConfirmReset(false)}
+          onConfirm={() => {
+            setConfirmReset(false);
+            void kernel.resetSystem();
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { Cpu, Terminal as TerminalIcon } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { runShellCommand, tabComplete, type ShellOutputLine } from '../kernel/shell';
@@ -7,6 +7,9 @@ import type { WindowState } from '../kernel/types';
 const LinuxConsole = lazy(() =>
   import('../components/LinuxConsole').then((m) => ({ default: m.LinuxConsole })),
 );
+
+const HISTORY_PATH = '/etc/akos/shell-history.json';
+const MAX_HISTORY = 200;
 
 interface TerminalProps {
   win: WindowState;
@@ -17,6 +20,16 @@ interface Entry {
   prompt?: string;
   command?: string;
   lines: ShellOutputLine[];
+}
+
+function loadShellHistory(): string[] {
+  try {
+    if (!kernel.vfs.exists(HISTORY_PATH)) return [];
+    const parsed = JSON.parse(kernel.vfs.readFile(HISTORY_PATH)) as string[];
+    return Array.isArray(parsed) ? parsed.filter((s) => typeof s === 'string').slice(-MAX_HISTORY) : [];
+  } catch {
+    return [];
+  }
 }
 
 export function Terminal({ win }: TerminalProps) {
@@ -37,8 +50,10 @@ export function Terminal({ win }: TerminalProps) {
     HOST: settings.hostname,
   });
   const [input, setInput] = useState('');
-  const [history, setHistory] = useState<string[]>([]);
+  const [history, setHistory] = useState<string[]>(() => loadShellHistory());
   const [histCursor, setHistCursor] = useState(-1);
+  const [reverseSearch, setReverseSearch] = useState<string | null>(null);
+  const [reverseMatchIdx, setReverseMatchIdx] = useState(0);
   const [entries, setEntries] = useState<Entry[]>([
     {
       id: 0,
@@ -46,7 +61,7 @@ export function Terminal({ win }: TerminalProps) {
         { kind: 'accent', text: 'AKOS Shell v0.1.0 — Hybrid Browser Microkernel' },
         {
           kind: 'muted',
-          text: "Type 'help' for commands, 'neofetch' for system info, or open 'Linux VM (v86)' to boot real Linux 6.8.",
+          text: "Type 'help' for commands, Ctrl+R to search history, or open 'Linux VM (v86)' for real Alpine Linux.",
         },
         { kind: 'text', text: '' },
       ],
@@ -67,14 +82,40 @@ export function Terminal({ win }: TerminalProps) {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [entries]);
 
+  const reverseMatches = useMemo(() => {
+    if (reverseSearch === null) return [];
+    const q = reverseSearch.toLowerCase();
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (let i = history.length - 1; i >= 0; i--) {
+      const item = history[i];
+      if (!seen.has(item) && (!q || item.toLowerCase().includes(q))) {
+        seen.add(item);
+        out.push(item);
+      }
+    }
+    return out;
+  }, [history, reverseSearch]);
+
+  const activeReverseMatch = reverseMatches[reverseMatchIdx] ?? '';
+
+  const persistHistory = (next: string[]) => {
+    const trimmed = next.slice(-MAX_HISTORY);
+    void kernel.vfs.writeFile(HISTORY_PATH, JSON.stringify(trimmed), { silent: true });
+  };
+
   const displayCwd = cwd.startsWith(home) ? '~' + cwd.slice(home.length) : cwd;
   const promptLabel = `${settings.username}@${settings.hostname}:${displayCwd}$`;
 
   const submitCommand = async (raw: string) => {
     const trimmed = raw.trim();
-    const nextHist = trimmed ? [...history, trimmed] : history;
-    if (trimmed) setHistory(nextHist);
+    const nextHist = trimmed ? [...history, trimmed].slice(-MAX_HISTORY) : history;
+    if (trimmed) {
+      setHistory(nextHist);
+      persistHistory(nextHist);
+    }
     setHistCursor(-1);
+    setReverseSearch(null);
     setInput('');
 
     let cleared = false;
@@ -114,6 +155,43 @@ export function Terminal({ win }: TerminalProps) {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.ctrlKey && e.key.toLowerCase() === 'r') {
+      e.preventDefault();
+      if (reverseSearch === null) {
+        setReverseSearch('');
+        setReverseMatchIdx(0);
+      } else if (reverseMatches.length > 0) {
+        setReverseMatchIdx((i) => (i + 1) % reverseMatches.length);
+      }
+      return;
+    }
+
+    if (reverseSearch !== null) {
+      if (e.key === 'Escape' || (e.ctrlKey && e.key.toLowerCase() === 'c')) {
+        e.preventDefault();
+        setReverseSearch(null);
+        setReverseMatchIdx(0);
+      } else if (e.key === 'Enter') {
+        e.preventDefault();
+        const chosen = activeReverseMatch;
+        setReverseSearch(null);
+        if (chosen) void submitCommand(chosen);
+      } else if (e.key === 'Tab') {
+        e.preventDefault();
+        if (activeReverseMatch) setInput(activeReverseMatch);
+        setReverseSearch(null);
+      } else if (e.key === 'Backspace') {
+        e.preventDefault();
+        setReverseSearch((q) => (q ?? '').slice(0, -1));
+        setReverseMatchIdx(0);
+      } else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setReverseSearch((q) => (q ?? '') + e.key);
+        setReverseMatchIdx(0);
+      }
+      return;
+    }
+
     if (e.key === 'Enter') {
       e.preventDefault();
       void submitCommand(input);
@@ -229,13 +307,19 @@ export function Terminal({ win }: TerminalProps) {
           ))}
 
           <div className="term__input-row">
-            <span className="term__prompt">{promptLabel}</span>
+            <span className="term__prompt">
+              {reverseSearch !== null
+                ? `(reverse-i-search)\`${reverseSearch}':`
+                : promptLabel}
+            </span>
             <input
               ref={inputRef}
               type="text"
               className="term__input"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
+              value={reverseSearch !== null ? activeReverseMatch : input}
+              onChange={(e) => {
+                if (reverseSearch === null) setInput(e.target.value);
+              }}
               onKeyDown={handleKeyDown}
               autoFocus
               autoComplete="off"

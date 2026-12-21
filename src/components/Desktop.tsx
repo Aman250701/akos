@@ -13,6 +13,7 @@ import type {
 import { TRASH_DIR, downloadVfsNodeToHost, importHostFilesToVfs, joinPath } from '../kernel/vfs';
 import { AppIcon, FileTypeIcon, FolderGraphic, TrashIconTile } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
+import { ConfirmModal } from './ConfirmModal';
 
 interface DesktopProps {
   settings: OsSettings;
@@ -82,6 +83,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     null,
   );
   const [renameModal, setRenameModal] = useState<{ node: VfsNode; value: string } | null>(null);
+  const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [marquee, setMarquee] = useState<{
     x: number;
@@ -249,6 +251,12 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         });
       }
       setSelectedIds([newKey]);
+      kernel.pushUndo({
+        kind: 'rename',
+        from: target.path,
+        to: next.path,
+        label: target.name,
+      });
       kernel.notify('Renamed', `${target.name} → ${next.name}`, 'success');
     } catch (err) {
       kernel.notify('Rename failed', err instanceof Error ? err.message : String(err), 'error');
@@ -364,15 +372,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         label: 'Empty Recycle Bin',
         danger: true,
         dividerBefore: true,
-        onSelect: () => {
-          void kernel.vfs.emptyTrash().then((count) => {
-            kernel.notify(
-              'Recycle Bin emptied',
-              count > 0 ? `Removed ${count} item${count === 1 ? '' : 's'}.` : 'Already empty.',
-              'info',
-            );
-          });
-        },
+        onSelect: () => setConfirmEmptyTrash(true),
       });
     } else if (item.kind === 'file' && item.node) {
       const target = item.node;
@@ -416,8 +416,14 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
         danger: true,
         dividerBefore: true,
         onSelect: () => {
-          void kernel.vfs.moveToTrash(target.path).then(() => {
-            kernel.notify('Moved to Recycle Bin', `${target.name} can be restored later.`, 'info');
+          void kernel.vfs.moveToTrash(target.path).then((moved) => {
+            kernel.pushUndo({
+              kind: 'trash',
+              trashPath: moved.path,
+              originalPath: target.path,
+              label: target.name,
+            });
+            kernel.notify('Moved to Recycle Bin', `${target.name} moved. Press Ctrl+Z to undo.`, 'info');
           });
         },
       });
@@ -571,12 +577,27 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
       e.preventDefault();
       void kernel.pasteClipboard('/home/user/Desktop');
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
+      e.preventDefault();
+      void kernel.undoLastFileOp();
     } else if (e.key === 'Delete' && selPaths.length > 0) {
       e.preventDefault();
       void (async () => {
-        for (const p of selPaths) await kernel.vfs.moveToTrash(p);
+        for (const p of selPaths) {
+          const moved = await kernel.vfs.moveToTrash(p);
+          kernel.pushUndo({
+            kind: 'trash',
+            trashPath: moved.path,
+            originalPath: p,
+            label: p.split('/').pop() || p,
+          });
+        }
         setSelectedIds([]);
-        kernel.notify('Moved to Recycle Bin', `Moved ${selPaths.length} item${selPaths.length === 1 ? '' : 's'}.`, 'info');
+        kernel.notify(
+          'Moved to Recycle Bin',
+          `Moved ${selPaths.length} item${selPaths.length === 1 ? '' : 's'}. Press Ctrl+Z to undo.`,
+          'info',
+        );
       })();
     } else if (e.key === 'F2' && selectedIds.length === 1) {
       const selItem = items.find((it) => it.id === selectedIds[0] && it.kind === 'file' && it.node);
@@ -866,6 +887,25 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
           </div>,
           document.body,
         )}
+
+      {confirmEmptyTrash && (
+        <ConfirmModal
+          title="Empty Recycle Bin?"
+          body="All items inside the Recycle Bin will be permanently deleted."
+          confirmLabel="Empty Recycle Bin"
+          onCancel={() => setConfirmEmptyTrash(false)}
+          onConfirm={() => {
+            setConfirmEmptyTrash(false);
+            void kernel.vfs.emptyTrash().then((count) => {
+              kernel.notify(
+                'Recycle Bin emptied',
+                count > 0 ? `Removed ${count} item${count === 1 ? '' : 's'}.` : 'Already empty.',
+                'info',
+              );
+            });
+          }}
+        />
+      )}
 
       {menu && (
         <ContextMenu
