@@ -1489,7 +1489,7 @@
   position: fixed;
   top: 42px;
   right: 10px;
-  z-index: 6200;
+  z-index: 6600;
   width: min(336px, calc(100vw - 20px));
   max-height: calc(100vh - 130px);
   display: flex;
