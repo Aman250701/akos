@@ -12,7 +12,9 @@ interface TopBarProps {
   processCount: number;
   notificationCount: number;
   controlOpen: boolean;
+  calendarOpen: boolean;
   onToggleControl: () => void;
+  onToggleCalendar: () => void;
   onOpenLauncher: () => void;
 }
 
@@ -24,7 +26,9 @@ export function TopBar({
   processCount,
   notificationCount,
   controlOpen,
+  calendarOpen,
   onToggleControl,
+  onToggleCalendar,
   onOpenLauncher,
 }: TopBarProps) {
   const [now, setNow] = useState(() => new Date());
@@ -165,9 +169,10 @@ export function TopBar({
 
         <button
           type="button"
-          className="top-bar__clock"
-          onClick={() => kernel.openApp('settings', { section: 'system' })}
-          title={`${settings.username}@${settings.hostname}`}
+          className={`top-bar__clock ${calendarOpen ? 'top-bar__clock--active' : ''}`}
+          onClick={onToggleCalendar}
+          aria-expanded={calendarOpen}
+          title="Calendar & Quick Settings"
         >
           <span className="top-bar__date">{dateStr}</span>
           <span className="top-bar__time">{timeStr}</span>

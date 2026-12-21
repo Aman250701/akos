@@ -58,6 +58,7 @@ export interface LinuxVmSnapshot {
   lastSyncAt: number | null;
   eth0Ip: string | null;
   networkState: LinuxNetworkState;
+  networkEnabled: boolean;
 }
 
 interface Fs9pInode {
@@ -262,6 +263,8 @@ export class LinuxVmManager {
   private serialTail = '';
   private reconciling = false;
   private pendingCommands: string[] = [];
+  private lastEnabledRelay: string = loadSavedRelay() || NETWORK_PRESETS[0].relayUrl;
+  private bootHadNet = false;
 
   private state: LinuxVmSnapshot = {
     status: 'idle',
@@ -279,6 +282,7 @@ export class LinuxVmManager {
     lastSyncAt: null,
     eth0Ip: null,
     networkState: 'offline',
+    networkEnabled: Boolean(loadSavedRelay()),
   };
 
   constructor(
@@ -316,12 +320,61 @@ export class LinuxVmManager {
 
   setRelayUrl(relayUrl: string): void {
     if (this.isRunning()) return;
+    if (relayUrl) this.lastEnabledRelay = relayUrl;
     try {
       localStorage.setItem(RELAY_STORAGE_KEY, relayUrl);
     } catch {
       // Ignore storage access restrictions
     }
-    this.setState({ relayUrl, error: null });
+    this.setState({ relayUrl, networkEnabled: Boolean(relayUrl), error: null });
+  }
+
+  setNetworkEnabled(enabled: boolean): void {
+    if (!enabled) {
+      if (this.state.relayUrl) {
+        this.lastEnabledRelay = this.state.relayUrl;
+      }
+      if (!this.isRunning()) {
+        try {
+          localStorage.setItem(RELAY_STORAGE_KEY, '');
+        } catch {
+          // Ignore storage access restrictions
+        }
+        this.setState({ relayUrl: '', networkEnabled: false, networkState: 'offline', eth0Ip: null });
+      } else {
+        if (this.emulator && this.state.shellReady && this.bootHadNet) {
+          this.emulator.serial0_send('ip link set eth0 down 2>/dev/null || true\n');
+        }
+        this.setState({ networkEnabled: false, networkState: 'offline', eth0Ip: null });
+        this.onNotify('Network disabled', 'Linux VM eth0 interface turned off.', 'info');
+      }
+      return;
+    }
+
+    const relay = this.lastEnabledRelay || NETWORK_PRESETS[0].relayUrl;
+    try {
+      localStorage.setItem(RELAY_STORAGE_KEY, relay);
+    } catch {
+      // Ignore storage access restrictions
+    }
+    if (!this.isRunning()) {
+      this.setState({ relayUrl: relay, networkEnabled: true, networkState: 'offline', error: null });
+      return;
+    }
+    if (this.bootHadNet && this.emulator && this.state.shellReady) {
+      this.setState({ networkEnabled: true, networkState: 'connecting' });
+      this.emulator.serial0_send(
+        'ip link set eth0 up 2>/dev/null && (udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet || true) &\n',
+      );
+      this.onNotify('Network enabled', 'Bringing Linux VM eth0 back online…', 'success');
+    } else {
+      this.setState({ relayUrl: relay, networkEnabled: true });
+      this.onNotify(
+        'Network enabled for next boot',
+        'Restart the Linux VM to attach the emulated NIC.',
+        'info',
+      );
+    }
   }
 
   private setState(patch: Partial<LinuxVmSnapshot>): void {
@@ -460,7 +513,9 @@ export class LinuxVmManager {
       lastSyncAt: null,
       eth0Ip: null,
       networkState: relayUrl ? 'connecting' : 'offline',
+      networkEnabled: Boolean(relayUrl),
     });
+    this.bootHadNet = Boolean(relayUrl);
 
     const ready = await this.checkAssets(true);
     if (!ready[distro]) {

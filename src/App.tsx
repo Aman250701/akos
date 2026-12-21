@@ -5,6 +5,7 @@ import { Settings } from './apps/Settings';
 import { TaskManager } from './apps/TaskManager';
 import { Terminal } from './apps/Terminal';
 import { BootScreen } from './components/BootScreen';
+import { ClockDropdown } from './components/ClockDropdown';
 import { ControlCenter } from './components/ControlCenter';
 import { Desktop } from './components/Desktop';
 import { Dock } from './components/Dock';
@@ -96,6 +97,7 @@ export function App() {
   const state = useKernelState();
   const [launcherOpen, setLauncherOpen] = useState(false);
   const [controlOpen, setControlOpen] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [snapZone, setSnapZone] = useState<SnapZone>(null);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherWins, setSwitcherWins] = useState<WindowState[]>([]);
@@ -202,7 +204,15 @@ export function App() {
             processCount={procCount}
             notificationCount={state.notificationHistory.length}
             controlOpen={controlOpen}
-            onToggleControl={() => setControlOpen((v) => !v)}
+            calendarOpen={calendarOpen}
+            onToggleControl={() => {
+              setCalendarOpen(false);
+              setControlOpen((v) => !v);
+            }}
+            onToggleCalendar={() => {
+              setControlOpen(false);
+              setCalendarOpen((v) => !v);
+            }}
             onOpenLauncher={() => setLauncherOpen(true)}
           />
 
@@ -211,6 +221,12 @@ export function App() {
             onClose={() => setControlOpen(false)}
             settings={state.settings}
             history={state.notificationHistory}
+          />
+
+          <ClockDropdown
+            open={calendarOpen}
+            onClose={() => setCalendarOpen(false)}
+            settings={state.settings}
           />
 
           {snapStyle && <div className="snap-preview" style={snapStyle} />}
