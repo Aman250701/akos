@@ -85,10 +85,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
 
   useEffect(() => {
     if (!activeIsLocal || !activePath) {
-      setLocalBlob((prev) => {
-        if (prev) URL.revokeObjectURL(prev.url);
-        return null;
-      });
+      setLocalBlob(null);
       return;
     }
     let cancelled = false;
@@ -97,10 +94,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
       .then((res) => {
         if (cancelled) return;
         createdUrl = URL.createObjectURL(res.blob);
-        setLocalBlob((prev) => {
-          if (prev) URL.revokeObjectURL(prev.url);
-          return { path: activePath, url: createdUrl!, name: res.name, size: res.size };
-        });
+        setLocalBlob({ path: activePath, url: createdUrl, name: res.name, size: res.size });
       })
       .catch((err) => {
         if (!cancelled) {
@@ -134,10 +128,13 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
   useEffect(() => {
     if (!slideshow || !activeNode || items.length < 2) return;
     const id = window.setInterval(() => {
-      const next = items[(activeIdx + 1) % items.length];
-      if (next && isImageFile(next.path)) {
-        setActivePath(next.path);
-        setZoom(1);
+      for (let offset = 1; offset <= items.length; offset++) {
+        const candidate = items[(activeIdx + offset) % items.length];
+        if (candidate && isImageFile(candidate.path)) {
+          setActivePath(candidate.path);
+          setZoom(1);
+          break;
+        }
       }
     }, 3000);
     return () => window.clearInterval(id);

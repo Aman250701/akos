@@ -278,6 +278,7 @@ export class LinuxVmManager {
   private pendingCommands: string[] = [];
   private lastEnabledRelay: string = loadSavedRelay() || NETWORK_PRESETS[0].relayUrl;
   private bootHadNet = false;
+  private assetsPromise: Promise<Record<LinuxDistro, boolean>> | null = null;
 
   private state: LinuxVmSnapshot = {
     status: 'idle',
@@ -327,11 +328,6 @@ export class LinuxVmManager {
 
   getBufferedBytes(): Uint8Array {
     return new Uint8Array(this.byteBuffer);
-  }
-
-  setDistro(distro: LinuxDistro): void {
-    if (this.isRunning()) return;
-    this.setState({ distro, error: null });
   }
 
   setRelayUrl(relayUrl: string): void {
@@ -519,24 +515,31 @@ export class LinuxVmManager {
     if (!force && this.state.assetsReady !== null) {
       return this.state.assetsReady;
     }
+    if (!force && this.assetsPromise) {
+      return this.assetsPromise;
+    }
     const probe = (url: string) =>
       fetch(url, { method: 'HEAD' })
         .then((r) => r.ok)
         .catch(() => false);
 
-    const [wasm, bios, vga, ak, ai, aiso] = await Promise.all([
+    this.assetsPromise = Promise.all([
       probe(VM_PATHS.wasm),
       probe(VM_PATHS.bios),
       probe(VM_PATHS.vgaBios),
       probe(VM_PATHS.alpineKernel),
       probe(VM_PATHS.alpineInitrd),
       probe(VM_PATHS.alpineIso),
-    ]);
-    const result: Record<LinuxDistro, boolean> = {
-      alpine: wasm && bios && vga && ak && ai && aiso,
-    };
-    this.setState({ assetsReady: result });
-    return result;
+    ]).then(([wasm, bios, vga, ak, ai, aiso]) => {
+      const result: Record<LinuxDistro, boolean> = {
+        alpine: wasm && bios && vga && ak && ai && aiso,
+      };
+      this.setState({ assetsReady: result });
+      this.assetsPromise = null;
+      return result;
+    });
+
+    return this.assetsPromise;
   }
 
   async start(): Promise<void> {
@@ -687,11 +690,19 @@ export class LinuxVmManager {
   private enableLiveSync(): void {
     this.disableLiveSync();
 
-    this.vfsUnsub = this.bus.on('vfs:change', ({ path, op }) => {
+    this.vfsUnsub = this.bus.on('vfs:change', ({ path, prevPath, op }) => {
       if (this.ignoreVfsEvents || !this.emulator) return;
       if (op === 'reset' || path === '/' || path === HOME_ROOT) {
         void this.syncVfsToGuest(true);
         return;
+      }
+      if (
+        op === 'rename' &&
+        prevPath &&
+        prevPath.startsWith(`${HOME_ROOT}/`) &&
+        !prevPath.startsWith(`${HOME_ROOT}/.trash`)
+      ) {
+        void this.pushPathToGuest(prevPath, true);
       }
       if (path.startsWith(`${HOME_ROOT}/`) && !path.startsWith(`${HOME_ROOT}/.trash`)) {
         void this.pushPathToGuest(path, op === 'delete');

@@ -101,3 +101,18 @@ export async function renameFileRevisions(oldPath: string, newPath: string): Pro
     // Ignore storage failures
   }
 }
+
+export async function clearAllRevisions(): Promise<void> {
+  try {
+    const db = await openDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_NAME, 'readwrite');
+      tx.objectStore(STORE_NAME).clear();
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore storage failures
+  }
+}

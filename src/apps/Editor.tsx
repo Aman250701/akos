@@ -39,7 +39,7 @@ import {
   type FileRevision,
 } from '../kernel/revisions';
 import type { WindowState } from '../kernel/types';
-import { basename, dirname, joinPath, normalizePath } from '../kernel/vfs';
+import { basename, dirname, downloadBlob, joinPath, normalizePath } from '../kernel/vfs';
 
 interface EditorProps {
   win: WindowState;
@@ -774,16 +774,12 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   const exportToHost = () => {
     if (!activeTab) return;
     const blob = new Blob([activeTab.content], { type: 'text/plain;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = activeTab.filePath
+    const filename = activeTab.filePath
       ? isLocalPath(activeTab.filePath)
         ? basenameLocalPath(activeTab.filePath)
         : basename(activeTab.filePath)
       : 'akos-note.txt';
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, filename);
   };
 
   const content = activeTab?.content ?? '';

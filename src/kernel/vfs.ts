@@ -133,17 +133,20 @@ export function vfsContentToBlob(node: Pick<VfsNode, 'content' | 'mimeType' | 'n
   return new Blob([content], { type: node.mimeType || 'text/plain;charset=utf-8' });
 }
 
-export function downloadVfsNodeToHost(node: VfsNode): void {
-  if (node.type !== 'file') return;
-  const blob = vfsContentToBlob(node);
+export function downloadBlob(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = node.name;
+  a.download = filename;
   document.body.appendChild(a);
   a.click();
   a.remove();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function downloadVfsNodeToHost(node: VfsNode): void {
+  if (node.type !== 'file') return;
+  downloadBlob(vfsContentToBlob(node), node.name);
 }
 
 export async function downloadFolderAsZip(vfs: VirtualFileSystem, dirPath: string): Promise<number> {
@@ -171,14 +174,7 @@ export async function downloadFolderAsZip(vfs: VirtualFileSystem, dirPath: strin
   }
 
   const blob = await zip.generateAsync({ type: 'blob' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${norm === '/' ? 'akos-root' : basename(norm)}.zip`;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, `${norm === '/' ? 'akos-root' : basename(norm)}.zip`);
   return fileCount;
 }
 
@@ -756,7 +752,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       await this.persistNode(moved);
     }
 
-    this.bus.emit('vfs:change', { path: dst, op: 'rename' });
+    this.bus.emit('vfs:change', { path: dst, prevPath: src, op: 'rename' });
     return { ...this.nodes.get(dst)! };
   }
 

@@ -1,5 +1,5 @@
 import type { VfsNode } from './types';
-import { guessMimeType } from './vfs';
+import { downloadBlob, guessMimeType } from './vfs';
 
 export const LOCAL_PREFIX = 'local:';
 export const LOCAL_ROOT_PATH = 'local:/';
@@ -374,12 +374,5 @@ export async function deleteLocalEntry(localPath: string): Promise<void> {
 
 export async function downloadLocalFileToHost(localPath: string): Promise<void> {
   const { blob, name } = await readLocalFileBlob(localPath);
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = name;
-  document.body.appendChild(a);
-  a.click();
-  a.remove();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  downloadBlob(blob, name);
 }

@@ -8,6 +8,7 @@ import {
   type PluginManifest,
   type PluginPermission,
 } from '../kernel/pluginSdk';
+import { downloadBlob } from '../kernel/vfs';
 
 const SAMPLE_PLUGIN_HTML = `<!doctype html>
 <html><body style="font-family:system-ui;background:#0f172a;color:#f8fafc;padding:20px">
@@ -77,12 +78,7 @@ export function AppStore({ vfsVersion }: { vfsVersion: number }) {
 
   const exportPlugin = (manifest: PluginManifest) => {
     const blob = new Blob([JSON.stringify(manifest, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${manifest.id}.akos-plugin.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `${manifest.id}.akos-plugin.json`);
   };
 
   const togglePerm = (perm: PluginPermission) => {
@@ -109,9 +105,6 @@ export function AppStore({ vfsVersion }: { vfsVersion: number }) {
   const runApkInstall = (pkgName: string) => {
     const clean = pkgName.trim().replace(/[^a-zA-Z0-9_.+-]/g, '');
     if (!clean) return;
-    if (vm.distro !== 'alpine') {
-      kernel.linux.setDistro('alpine');
-    }
     const cmd = `ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 || apk update; apk add ${clean}`;
     kernel.openApp('terminal', { tab: 'linux' });
     kernel.linux.runCommand(cmd);

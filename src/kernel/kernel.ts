@@ -1,7 +1,9 @@
 import { APP_MANIFESTS, APP_MAP, getAppManifest, resolveAppForFile } from './appRegistry';
 import { TypedEventBus } from './eventBus';
 import { LinuxVmManager } from './linuxVm';
+import { unmountLocalFolder } from './localMount';
 import { ProcessManager } from './processManager';
+import { clearAllRevisions } from './revisions';
 import { applyThemeToDocument, DEFAULT_SETTINGS } from './theme';
 import type {
   AppId,
@@ -15,7 +17,7 @@ import type {
   WindowBounds,
   WindowState,
 } from './types';
-import { TRASH_DIR, VirtualFileSystem, basename, dirname, joinPath } from './vfs';
+import { TRASH_DIR, VirtualFileSystem, basename, dirname, downloadBlob, joinPath } from './vfs';
 
 const SETTINGS_PATH = '/etc/akos/settings.json';
 const SESSION_PATH = '/etc/akos/session.json';
@@ -424,6 +426,8 @@ export class AkosKernel {
   };
 
   setWindowTitle = (windowId: string, title: string): void => {
+    const existing = this.state.windows.find((w) => w.id === windowId);
+    if (!existing || existing.title === title) return;
     this.setState({
       windows: this.state.windows.map((w) => (w.id === windowId ? { ...w, title } : w)),
     });
@@ -483,7 +487,7 @@ export class AkosKernel {
       remaining.length === 0
         ? null
         : [...remaining]
-            .filter((w) => w.state !== 'minimized')
+            .filter((w) => w.workspace === this.state.activeWorkspace && w.state !== 'minimized')
             .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? null;
     this.setState({
       windows: remaining,
@@ -514,7 +518,7 @@ export class AkosKernel {
     );
     const nextActive =
       updated
-        .filter((w) => w.state !== 'minimized')
+        .filter((w) => w.workspace === this.state.activeWorkspace && w.state !== 'minimized')
         .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? null;
     this.setState({
       windows: updated,
@@ -854,19 +858,30 @@ export class AkosKernel {
   exportVfsBackup = (): void => {
     const snapshot = this.vfs.exportSnapshot();
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `akos-vfs-backup-${new Date().toISOString().slice(0, 10)}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
+    downloadBlob(blob, `akos-vfs-backup-${new Date().toISOString().slice(0, 10)}.json`);
     this.notify('Backup exported', `Saved ${snapshot.nodes.length} VFS nodes to JSON.`, 'success', 'settings');
   };
 
   resetSystem = async (): Promise<void> => {
+    this.undoStack = [];
+    unmountLocalFolder();
+    await clearAllRevisions();
+    try {
+      for (const key of [
+        'akos_editor_tabs_v1',
+        'akos_editor_autosave',
+        'akos_vm_relay_url',
+        'akos_fs_prompt_shown',
+      ]) {
+        localStorage.removeItem(key);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    this.setState({ clipboard: null, undoCount: 0 });
     await this.vfs.reset();
     await this.updateSettings({ ...DEFAULT_SETTINGS });
-    this.notify('System reset', 'Virtual filesystem and preferences restored to defaults.', 'info', 'settings');
+    this.notify('System reset', 'Virtual filesystem, history, and preferences restored to defaults.', 'info', 'settings');
   };
 
   dispose(): void {

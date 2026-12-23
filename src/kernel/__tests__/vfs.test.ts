@@ -122,4 +122,22 @@ describe('VirtualFileSystem CRUD, move/copy, Trash, and snapshots', () => {
     });
     expect(await svgBlob.text()).toBe('<svg></svg>');
   });
+
+  it('emits prevPath on rename events so Linux 9P sync deletes ghost files', async () => {
+    const localBus = new TypedEventBus<KernelEventMap>();
+    const localVfs = new VirtualFileSystem(localBus);
+    await localVfs.init();
+    const events: Array<{ path: string; prevPath?: string; op: string }> = [];
+    localBus.on('vfs:change', (evt) => events.push(evt));
+
+    await localVfs.writeFile('/home/user/Desktop/old.txt', 'hello');
+    await localVfs.rename('/home/user/Desktop/old.txt', '/home/user/Desktop/new.txt');
+
+    const renameEvt = events.find((e) => e.op === 'rename');
+    expect(renameEvt).toEqual({
+      op: 'rename',
+      path: '/home/user/Desktop/new.txt',
+      prevPath: '/home/user/Desktop/old.txt',
+    });
+  });
 });

@@ -156,7 +156,11 @@ export interface ContextMenuEntry {
 }
 
 export interface KernelEventMap {
-  'vfs:change': { path: string; op: 'write' | 'mkdir' | 'delete' | 'rename' | 'copy' | 'reset' };
+  'vfs:change': {
+    path: string;
+    prevPath?: string;
+    op: 'write' | 'mkdir' | 'delete' | 'rename' | 'copy' | 'reset';
+  };
   'proc:change': { processes: ProcessInfo[] };
   'settings:change': { settings: OsSettings };
   'notification:push': NotificationItem;
