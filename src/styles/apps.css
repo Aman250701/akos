@@ -2395,3 +2395,42 @@
     align-items: flex-start;
   }
 }
+
+/* ── Tablet App Layouts (768px - 1024px) ─────────────────── */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .explorer__sidebar,
+  .settings__nav {
+    width: 132px;
+  }
+
+  .explorer__toolbar,
+  .explorer__actions,
+  .editor__toolbar,
+  .gallery__toolbar,
+  .linux-toolbar,
+  .term__tabs {
+    overflow-x: auto;
+    flex-wrap: nowrap;
+    scrollbar-width: none;
+  }
+
+  .explorer__toolbar::-webkit-scrollbar,
+  .explorer__actions::-webkit-scrollbar,
+  .editor__toolbar::-webkit-scrollbar,
+  .gallery__toolbar::-webkit-scrollbar,
+  .linux-toolbar::-webkit-scrollbar,
+  .term__tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .explorer__actions > *,
+  .editor__toolbar > *,
+  .gallery__toolbar > *,
+  .linux-toolbar > * {
+    flex-shrink: 0;
+  }
+
+  .editor-tree {
+    width: 170px;
+  }
+}

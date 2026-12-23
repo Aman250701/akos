@@ -1992,3 +1992,106 @@
   from { opacity: 0.35; transform: scale(0.8); }
   to { opacity: 1; transform: scale(1.15); }
 }
+
+/* ── Tablet & Coarse Pointer Optimization (iPad / Touch) ─── */
+@media (min-width: 768px) and (max-width: 1024px) {
+  .dock {
+    max-width: calc(100vw - 24px);
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .dock::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dock__item {
+    flex: 0 0 auto;
+  }
+
+  .window__titlebar {
+    height: 42px;
+  }
+
+  .win-btn {
+    width: 34px;
+    height: 30px;
+  }
+
+  .window__resize--ne,
+  .window__resize--nw,
+  .window__resize--se,
+  .window__resize--sw {
+    width: 20px;
+    height: 20px;
+  }
+}
+
+@media (pointer: coarse) {
+  .dock__item:hover,
+  .dock__item:has(+ .dock__item:hover),
+  .dock__item:hover + .dock__item {
+    transform: none;
+  }
+
+  .dock__tooltip {
+    display: none;
+  }
+
+  .tool-btn,
+  .icon-btn {
+    min-height: 32px;
+    min-width: 32px;
+  }
+
+  .window__resize--ne,
+  .window__resize--nw,
+  .window__resize--se,
+  .window__resize--sw {
+    width: 22px;
+    height: 22px;
+  }
+
+  .window__resize--n,
+  .window__resize--s {
+    height: 10px;
+  }
+
+  .window__resize--e,
+  .window__resize--w {
+    width: 10px;
+  }
+}
+
+/* Virtual keyboard inset support on iPad/mobile */
+@media (max-width: 1024px) {
+  .window--maximized {
+    height: calc(100dvh - 38px - 74px - var(--kb-inset, 0px) - env(safe-area-inset-bottom, 0px)) !important;
+  }
+
+  .modal-backdrop {
+    overflow-y: auto;
+    padding: 16px;
+  }
+}
+
+@media (max-width: 767px) {
+  .toast-stack {
+    bottom: calc(84px + var(--kb-inset, 0px));
+    left: 12px;
+    right: 12px;
+    width: auto;
+  }
+}
+
+/* ── Reduced Motion Preference ───────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}
