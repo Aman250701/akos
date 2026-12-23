@@ -96,10 +96,25 @@ button{margin-bottom:12px;border:0;border-radius:7px;padding:6px 12px;background
 <h3 style="margin-top:14px">/home/user/Documents</h3><div id="doc"></div>
 <script>
 async function load() {
+  const renderList = (id, items) => {
+    const host = document.getElementById(id);
+    host.textContent = '';
+    for (const f of items) {
+      const row = document.createElement('div');
+      row.className = 'row';
+      const name = document.createElement('span');
+      name.textContent = f.name;
+      const size = document.createElement('span');
+      size.textContent = f.size + ' B';
+      row.appendChild(name);
+      row.appendChild(size);
+      host.appendChild(row);
+    }
+  };
   const desktop = await akos.vfs.readdir('/home/user/Desktop');
   const docs = await akos.vfs.readdir('/home/user/Documents');
-  document.getElementById('d').innerHTML = desktop.map(f => '<div class="row"><span>'+f.name+'</span><span>'+f.size+' B</span></div>').join('');
-  document.getElementById('doc').innerHTML = docs.map(f => '<div class="row"><span>'+f.name+'</span><span>'+f.size+' B</span></div>').join('');
+  renderList('d', desktop);
+  renderList('doc', docs);
 }
 document.getElementById('refresh').onclick = load;
 load();

@@ -61,9 +61,21 @@ function assertSafeUserPath(raw: unknown): string {
   return norm;
 }
 
+const MAX_PLUGIN_WRITE_BYTES = 512 * 1024;
+const MAX_WRITES_PER_SECOND = 20;
+
+function makePluginNonce(winId: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `plg-${winId}-${rand}`;
+}
+
 export function PluginFrame({ win, pluginId }: PluginFrameProps) {
   const iframeRef = useRef<HTMLIFrameElement>(null);
-  const nonceRef = useRef(`plg-${win.id}-${Math.random().toString(36).slice(2, 8)}`);
+  const nonceRef = useRef(makePluginNonce(win.id));
+  const writeTimesRef = useRef<number[]>([]);
 
   const plugin = useMemo(() => {
     return loadInstalledPlugins(kernel.vfs).find((p) => p.id === pluginId) ?? null;
@@ -126,7 +138,17 @@ export function PluginFrame({ win, pluginId }: PluginFrameProps) {
           case 'vfs:write': {
             if (!plugin.permissions.includes('vfs:write')) throw new Error('Missing permission: vfs:write');
             const file = assertSafeUserPath(msg.payload?.path);
-            await kernel.vfs.writeFile(file, String(msg.payload?.content ?? ''));
+            const content = String(msg.payload?.content ?? '');
+            if (new TextEncoder().encode(content).byteLength > MAX_PLUGIN_WRITE_BYTES) {
+              throw new Error('Plugin write limit exceeded (512 KB max per file)');
+            }
+            const now = Date.now();
+            writeTimesRef.current = writeTimesRef.current.filter((t) => now - t < 1000);
+            if (writeTimesRef.current.length >= MAX_WRITES_PER_SECOND) {
+              throw new Error('Plugin write rate limit exceeded');
+            }
+            writeTimesRef.current.push(now);
+            await kernel.vfs.writeFile(file, content);
             reply(true);
             break;
           }
