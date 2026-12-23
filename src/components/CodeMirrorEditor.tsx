@@ -1,17 +1,24 @@
 import { useEffect, useImperativeHandle, useRef, forwardRef } from 'react';
 import { defaultKeymap, history, historyKeymap, indentWithTab } from '@codemirror/commands';
-import { css } from '@codemirror/lang-css';
-import { cpp } from '@codemirror/lang-cpp';
-import { html } from '@codemirror/lang-html';
-import { javascript } from '@codemirror/lang-javascript';
-import { json } from '@codemirror/lang-json';
-import { markdown } from '@codemirror/lang-markdown';
-import { python } from '@codemirror/lang-python';
-import { bracketMatching, defaultHighlightStyle, foldGutter, indentOnInput, syntaxHighlighting } from '@codemirror/language';
+import {
+  bracketMatching,
+  defaultHighlightStyle,
+  foldGutter,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from '@codemirror/language';
 import { highlightSelectionMatches, openSearchPanel, search, searchKeymap } from '@codemirror/search';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { oneDark } from '@codemirror/theme-one-dark';
-import { EditorView, drawSelection, highlightActiveLine, highlightActiveLineGutter, keymap, lineNumbers } from '@codemirror/view';
+import {
+  EditorView,
+  drawSelection,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  keymap,
+  lineNumbers,
+} from '@codemirror/view';
 
 export interface CodeMirrorHandle {
   openSearch: () => void;
@@ -23,25 +30,68 @@ interface CodeMirrorEditorProps {
   fileName: string;
   theme: 'dark' | 'light';
   wrap: boolean;
+  showLineNumbers?: boolean;
+  tabSize?: number;
   onChange: (next: string) => void;
   onSave?: () => void;
 }
 
-function languageForFile(name: string): Extension {
+export function detectLanguageLabel(name: string): string {
   const lower = name.toLowerCase();
-  if (/\.(ts|tsx)$/.test(lower)) return javascript({ typescript: true, jsx: lower.endsWith('.tsx') });
-  if (/\.(js|mjs|cjs|jsx)$/.test(lower)) return javascript({ jsx: lower.endsWith('.jsx') });
-  if (lower.endsWith('.py')) return python();
-  if (/\.(c|h|cpp|cc|hpp)$/.test(lower)) return cpp();
-  if (/\.(html|htm|svg|xml)$/.test(lower)) return html();
-  if (/\.(css|scss)$/.test(lower)) return css();
-  if (lower.endsWith('.json')) return json();
-  if (/\.(md|markdown)$/.test(lower)) return markdown();
+  if (/\.(ts|tsx)$/.test(lower)) return 'TypeScript';
+  if (/\.(js|mjs|cjs|jsx)$/.test(lower)) return 'JavaScript';
+  if (lower.endsWith('.py')) return 'Python';
+  if (/\.(c|h|cpp|cc|hpp)$/.test(lower)) return 'C/C++';
+  if (/\.(html|htm|svg|xml)$/.test(lower)) return 'HTML/XML';
+  if (/\.(css|scss)$/.test(lower)) return 'CSS';
+  if (lower.endsWith('.json')) return 'JSON';
+  if (/\.(md|markdown)$/.test(lower)) return 'Markdown';
+  if (/\.(sh|bash|zsh)$/.test(lower)) return 'Shell';
+  return 'Plain Text';
+}
+
+async function loadLanguageForFile(name: string): Promise<Extension> {
+  const lower = name.toLowerCase();
+  if (/\.(ts|tsx)$/.test(lower)) {
+    const { javascript } = await import('@codemirror/lang-javascript');
+    return javascript({ typescript: true, jsx: lower.endsWith('.tsx') });
+  }
+  if (/\.(js|mjs|cjs|jsx)$/.test(lower)) {
+    const { javascript } = await import('@codemirror/lang-javascript');
+    return javascript({ jsx: lower.endsWith('.jsx') });
+  }
+  if (lower.endsWith('.py')) {
+    const { python } = await import('@codemirror/lang-python');
+    return python();
+  }
+  if (/\.(c|h|cpp|cc|hpp)$/.test(lower)) {
+    const { cpp } = await import('@codemirror/lang-cpp');
+    return cpp();
+  }
+  if (/\.(html|htm|svg|xml)$/.test(lower)) {
+    const { html } = await import('@codemirror/lang-html');
+    return html();
+  }
+  if (/\.(css|scss)$/.test(lower)) {
+    const { css } = await import('@codemirror/lang-css');
+    return css();
+  }
+  if (lower.endsWith('.json')) {
+    const { json } = await import('@codemirror/lang-json');
+    return json();
+  }
+  if (/\.(md|markdown)$/.test(lower)) {
+    const { markdown } = await import('@codemirror/lang-markdown');
+    return markdown();
+  }
   return [];
 }
 
 export const CodeMirrorEditor = forwardRef<CodeMirrorHandle, CodeMirrorEditorProps>(
-  function CodeMirrorEditor({ value, fileName, theme, wrap, onChange, onSave }, ref) {
+  function CodeMirrorEditor(
+    { value, fileName, theme, wrap, showLineNumbers = true, tabSize = 2, onChange, onSave },
+    ref,
+  ) {
     const containerRef = useRef<HTMLDivElement>(null);
     const viewRef = useRef<EditorView | null>(null);
     const onChangeRef = useRef(onChange);
@@ -52,6 +102,8 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorHandle, CodeMirrorEditorPro
     const langComp = useRef(new Compartment());
     const themeComp = useRef(new Compartment());
     const wrapComp = useRef(new Compartment());
+    const gutterComp = useRef(new Compartment());
+    const indentComp = useRef(new Compartment());
 
     useImperativeHandle(ref, () => ({
       openSearch: () => {
@@ -70,8 +122,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorHandle, CodeMirrorEditorPro
       const state = EditorState.create({
         doc: value,
         extensions: [
-          lineNumbers(),
-          highlightActiveLineGutter(),
+          gutterComp.current.of(showLineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : []),
           foldGutter(),
           drawSelection(),
           indentOnInput(),
@@ -80,6 +131,10 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorHandle, CodeMirrorEditorPro
           highlightSelectionMatches(),
           history(),
           search({ top: true }),
+          indentComp.current.of([
+            EditorState.tabSize.of(tabSize),
+            indentUnit.of(' '.repeat(Math.max(1, tabSize))),
+          ]),
           keymap.of([
             {
               key: 'Mod-s',
@@ -93,7 +148,7 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorHandle, CodeMirrorEditorPro
             ...historyKeymap,
             ...defaultKeymap,
           ]),
-          langComp.current.of(languageForFile(fileName)),
+          langComp.current.of([]),
           themeComp.current.of(
             theme === 'dark' ? oneDark : syntaxHighlighting(defaultHighlightStyle, { fallback: true }),
           ),
@@ -128,10 +183,18 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorHandle, CodeMirrorEditorPro
       }
     }, [value]);
 
+    // Lazy-load language grammar per file extension so unused parsers stay out of the main bundle
     useEffect(() => {
-      viewRef.current?.dispatch({
-        effects: langComp.current.reconfigure(languageForFile(fileName)),
+      let cancelled = false;
+      void loadLanguageForFile(fileName).then((ext) => {
+        if (cancelled) return;
+        viewRef.current?.dispatch({
+          effects: langComp.current.reconfigure(ext),
+        });
       });
+      return () => {
+        cancelled = true;
+      };
     }, [fileName]);
 
     useEffect(() => {
@@ -147,6 +210,23 @@ export const CodeMirrorEditor = forwardRef<CodeMirrorHandle, CodeMirrorEditorPro
         effects: wrapComp.current.reconfigure(wrap ? EditorView.lineWrapping : []),
       });
     }, [wrap]);
+
+    useEffect(() => {
+      viewRef.current?.dispatch({
+        effects: gutterComp.current.reconfigure(
+          showLineNumbers ? [lineNumbers(), highlightActiveLineGutter()] : [],
+        ),
+      });
+    }, [showLineNumbers]);
+
+    useEffect(() => {
+      viewRef.current?.dispatch({
+        effects: indentComp.current.reconfigure([
+          EditorState.tabSize.of(tabSize),
+          indentUnit.of(' '.repeat(Math.max(1, tabSize))),
+        ]),
+      });
+    }, [tabSize]);
 
     return <div ref={containerRef} className="cm-host" />;
   },
