@@ -1665,6 +1665,17 @@
 
 /* ── Mobile & Tablet Responsive Shell (< 768px) ──────────── */
 @media (max-width: 767px) {
+  .top-bar {
+    height: 38px;
+    padding: 0 8px;
+    gap: 6px;
+  }
+
+  .top-bar__left,
+  .top-bar__right {
+    gap: 4px;
+  }
+
   .top-bar__desktop-only,
   .top-bar__search span,
   .top-bar__search kbd,
@@ -1672,19 +1683,52 @@
     display: none;
   }
 
+  .top-bar__brand {
+    padding: 0 6px;
+    font-size: 12px;
+  }
+
+  .ws-btn {
+    min-width: 22px;
+    height: 22px;
+    font-size: 11px;
+  }
+
   .top-bar__search {
     min-width: 0;
-    width: 30px;
+    width: 32px;
+    height: 28px;
     padding: 0;
     justify-content: center;
+    margin-left: auto;
+  }
+
+  .top-bar__icon-btn,
+  .top-bar__clock {
+    height: 28px;
+    min-width: 28px;
+    justify-content: center;
+    padding: 0 6px;
   }
 
   .window {
     left: 0 !important;
-    top: 34px !important;
+    top: 38px !important;
     width: 100vw !important;
-    height: calc(100vh - 34px - 70px) !important;
+    height: calc(100dvh - 38px - 74px - env(safe-area-inset-bottom, 0px)) !important;
     border-radius: 0 !important;
+    border-left: 0 !important;
+    border-right: 0 !important;
+  }
+
+  .window__titlebar {
+    height: 38px;
+    padding: 0 8px 0 12px;
+  }
+
+  .win-btn {
+    width: 30px;
+    height: 30px;
   }
 
   .window__resize,
@@ -1693,25 +1737,45 @@
   }
 
   .dock-wrap {
-    bottom: 8px;
-    padding: 0 8px;
+    bottom: max(6px, env(safe-area-inset-bottom, 0px));
+    padding: 0 6px;
   }
 
   .dock {
-    max-width: 100%;
+    max-width: calc(100vw - 12px);
     overflow-x: auto;
+    overflow-y: hidden;
+    -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
-    padding: 6px 8px 8px;
-    gap: 6px;
+    align-items: center;
+    padding: 7px 10px 11px;
+    gap: 8px;
     border-radius: 18px;
-    --dock-icon-size: 36px;
+    --dock-icon-size: 38px;
   }
 
   .dock::-webkit-scrollbar {
     display: none;
   }
 
-  .dock__item:hover {
+  .dock__item {
+    flex: 0 0 auto;
+    min-width: 40px;
+    padding-bottom: 2px;
+  }
+
+  .dock__divider {
+    flex: 0 0 auto;
+    height: 26px;
+    margin: 0 2px;
+  }
+
+  .dock__dot {
+    bottom: -5px;
+  }
+
+  .dock__item:hover,
+  .dock__item:active {
     transform: none;
   }
 
@@ -1724,9 +1788,30 @@
     display: none;
   }
 
-  .control-center {
+  .control-center,
+  .clock-dropdown {
+    top: 42px;
     right: 6px;
-    width: calc(100vw - 12px);
+    left: 6px;
+    width: auto;
+    max-height: calc(100dvh - 128px);
+  }
+
+  .launcher-backdrop {
+    padding-top: 8vh;
+  }
+
+  .launcher {
+    width: calc(100vw - 16px);
+  }
+
+  .launcher__body {
+    max-height: 55dvh;
+  }
+
+  .desktop-icon {
+    width: 78px;
+    min-height: 76px;
   }
 }
 

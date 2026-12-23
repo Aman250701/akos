@@ -127,7 +127,7 @@ if (!existsSync(wasmSrc)) {
 copyFileSync(wasmSrc, wasmDst);
 console.log('Copied v86.wasm');
 
-// 2. Download SeaBIOS, VGA BIOS, Buildroot 6.8 fallback, and Alpine Linux 3.25.1 x86 Virtual ISO
+// 2. Download SeaBIOS, VGA BIOS, and Alpine Linux 3.25.1 x86 Virtual ISO
 const assets = [
   {
     name: 'seabios.bin',
@@ -136,10 +136,6 @@ const assets = [
   {
     name: 'vgabios.bin',
     url: 'https://raw.githubusercontent.com/copy/v86/master/bios/vgabios.bin',
-  },
-  {
-    name: 'buildroot-bzimage68.bin',
-    url: 'https://i.copy.sh/buildroot-bzimage68.bin',
   },
   {
     name: 'alpine-virt-3.25.1-x86.iso',

@@ -14,7 +14,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
-import { NETWORK_PRESETS, type LinuxDistro } from '../kernel/linuxVm';
+import { NETWORK_PRESETS } from '../kernel/linuxVm';
 import { DiagnosticsModal } from './DiagnosticsModal';
 
 export function LinuxConsole() {
@@ -72,7 +72,7 @@ export function LinuxConsole() {
     if (buffered.length > 0) {
       term.write(buffered);
     } else {
-      const label = vm.distro === 'alpine' ? 'Alpine Linux 3.25 (virt)' : 'Buildroot Linux 6.8';
+      const label = 'Alpine Linux 3.25 (virt)';
       term.writeln(`\x1b[36m[AKOS]\x1b[0m Booting ${label} via v86 x86-to-WASM…`);
     }
 
@@ -109,19 +109,14 @@ export function LinuxConsole() {
   const sabOk = typeof SharedArrayBuffer !== 'undefined';
   const coiOk = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
   const active = vm.status === 'booting' || vm.status === 'running';
-  const isAlpine = vm.distro === 'alpine';
-  const distroReady = vm.assetsReady ? vm.assetsReady[vm.distro] : null;
+  const distroReady = vm.assetsReady ? vm.assetsReady.alpine : null;
 
   return (
     <div className="linux-pane">
       {active && (
         <div className="linux-toolbar">
           <span className={`pill pill--${vm.status === 'running' ? 'ok' : 'amber'}`}>
-            {vm.status === 'running'
-              ? isAlpine
-                ? 'Alpine 3.25 Live'
-                : 'Buildroot 6.8 Live'
-              : 'Booting…'}
+            {vm.status === 'running' ? 'Alpine 3.25 Live' : 'Booting…'}
           </span>
           {vm.autoSyncActive && (
             <span
@@ -149,7 +144,7 @@ export function LinuxConsole() {
                   : 'eth0 · offline'}
             </span>
           )}
-          {isAlpine && vm.apkState !== 'idle' && (
+          {vm.apkState !== 'idle' && (
             <span
               className={`pill pill--${
                 vm.apkState === 'ready'
@@ -261,10 +256,11 @@ export function LinuxConsole() {
           <div className="linux-card">
             <div className="linux-card__head">
               <div>
-                <h3>Linux Subsystem (v86 / WASM)</h3>
+                <h3>Alpine Linux 3.25 (v86 / WASM)</h3>
                 <p>
-                  Run real Alpine Linux 3.25 with <code>apk</code> and VirtIO networking (or fast
-                  Buildroot 6.8), bridged live to <code>/home/user</code>.
+                  256 MB RAM · Real Alpine Linux with <code>apk</code>, <code>python3</code>,{' '}
+                  <code>git</code>, <code>gcc</code>, VirtIO networking, and live two-way sync to{' '}
+                  <code>/home/user</code>.
                 </p>
               </div>
               <span
@@ -281,38 +277,6 @@ export function LinuxConsole() {
             </div>
 
             {vm.error && <div className="linux-error">{vm.error}</div>}
-
-            <div className="distro-grid">
-              {(
-                [
-                  {
-                    id: 'alpine' as LinuxDistro,
-                    title: 'Alpine Linux 3.25',
-                    badge: 'apk + net',
-                    desc: '256 MB RAM · Full package manager (python3, git, gcc, vim) + live VirtIO NIC.',
-                  },
-                  {
-                    id: 'buildroot' as LinuxDistro,
-                    title: 'Buildroot Linux 6.8',
-                    badge: 'fast',
-                    desc: '128 MB RAM · Minimal BusyBox kernel for instant shell testing.',
-                  },
-                ] as const
-              ).map((item) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`distro-card ${vm.distro === item.id ? 'active' : ''}`}
-                  onClick={() => kernel.linux.setDistro(item.id)}
-                >
-                  <div className="distro-card__head">
-                    <span className="distro-card__title">{item.title}</span>
-                    <span className="pill pill--muted">{item.badge}</span>
-                  </div>
-                  <p className="distro-card__desc">{item.desc}</p>
-                </button>
-              ))}
-            </div>
 
             <div className="linux-net-row">
               <label htmlFor="akos-relay-select">
@@ -410,7 +374,7 @@ export function LinuxConsole() {
                 onClick={() => void kernel.linux.start()}
               >
                 <Play size={14} />
-                <span>{isAlpine ? 'Boot Alpine 3.25' : 'Boot Buildroot 6.8'}</span>
+                <span>Boot Alpine 3.25</span>
               </button>
               <button
                 type="button"

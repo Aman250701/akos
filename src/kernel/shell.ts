@@ -639,12 +639,11 @@ async function executeSingleCommand(
       case 'linux':
         return [
           { kind: 'accent', text: 'AKOS Linux Subsystem (v86 / WASM)' },
-          { kind: 'text', text: 'Default OS:   Alpine Linux 3.25 (apk, python3, git, gcc via apk add)' },
-          { kind: 'text', text: 'Fallback OS:  Buildroot Linux 6.8 (minimal BusyBox, fast boot)' },
+          { kind: 'text', text: 'Guest OS:     Alpine Linux 3.25 (apk, python3, git, gcc via apk add)' },
           { kind: 'text', text: 'Networking:   VirtIO NIC (Wisp / WS relay / browser fetch / offline)' },
           { kind: 'text', text: `SharedArray:  ${typeof SharedArrayBuffer !== 'undefined' ? 'Available (COOP/COEP active)' : 'Unavailable (check headers)'}` },
           { kind: 'text', text: 'Mount Point:  /mnt/linux <-> ~/ & /mnt/home/user (live two-way 9p-v86)' },
-          { kind: 'muted', text: 'Tip: Switch to the "Linux VM (v86)" tab in Terminal and click "Boot Alpine 3.25".' },
+          { kind: 'muted', text: 'Tip: Switch to the "Alpine Linux" tab in Terminal and click "Boot Alpine 3.25".' },
         ];
 
       case 'sysinfo':

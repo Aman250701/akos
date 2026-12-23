@@ -63,7 +63,7 @@ export function Terminal({ win }: TerminalProps) {
         { kind: 'accent', text: 'AKOS Shell v0.1.0 — Hybrid Browser Microkernel' },
         {
           kind: 'muted',
-          text: "Type 'help' for commands, Ctrl+R to search history, or open 'Linux VM (v86)' for real Alpine Linux.",
+          text: "Type 'help' for commands, Ctrl+R to search history, or open 'Alpine Linux' for the full Linux VM.",
         },
         { kind: 'text', text: '' },
       ],
@@ -272,7 +272,7 @@ export function Terminal({ win }: TerminalProps) {
           onClick={() => setTab('linux')}
         >
           <Cpu size={13} />
-          <span>{vm.distro === 'alpine' ? 'Alpine Linux' : 'Buildroot Linux'}</span>
+          <span>Alpine Linux</span>
           <span
             className={`pill ${
               vm.status === 'running'
@@ -286,9 +286,7 @@ export function Terminal({ win }: TerminalProps) {
               ? 'live'
               : vm.status === 'booting'
                 ? 'booting'
-                : vm.distro === 'alpine'
-                  ? 'Alpine 3.25'
-                  : 'Buildroot 6.8'}
+                : '3.25'}
           </span>
         </button>
       </div>
@@ -321,7 +319,7 @@ export function Terminal({ win }: TerminalProps) {
                     kernel.linux.runCommand(entry.linuxHandoff!);
                   }}
                 >
-                  <span>Run &ldquo;{entry.linuxHandoff}&rdquo; in {vm.distro === 'alpine' ? 'Alpine Linux' : 'Linux VM'}</span>
+                  <span>Run &ldquo;{entry.linuxHandoff}&rdquo; in Alpine Linux</span>
                   <ArrowRight size={12} />
                 </button>
               )}

@@ -282,7 +282,7 @@ export class AkosKernel {
     this.pushBootLog(
       'linux',
       loadedSettings.autoBootLinux
-        ? `Auto-booting ${this.linux.getSnapshot().distro === 'alpine' ? 'Alpine 3.25' : 'Buildroot 6.8'} in background (${coi ? 'COOP/COEP active' : 'single-thread'})`
+        ? `Auto-booting Alpine 3.25 in background (${coi ? 'COOP/COEP active' : 'single-thread'})`
         : 'Background Linux auto-boot disabled in Settings',
       'info',
     );

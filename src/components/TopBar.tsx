@@ -128,7 +128,7 @@ export function TopBar({
       <div className="top-bar__right">
         <button
           type="button"
-          className="top-bar__chip"
+          className="top-bar__chip top-bar__desktop-only"
           onClick={() => kernel.openApp('tasks')}
           title="Open Task Manager"
         >
@@ -138,7 +138,7 @@ export function TopBar({
 
         <button
           type="button"
-          className="top-bar__icon-btn"
+          className="top-bar__icon-btn top-bar__desktop-only"
           onClick={toggleTheme}
           title={`Switch to ${settings.theme === 'dark' ? 'light' : 'dark'} theme`}
           aria-label="Toggle theme"
@@ -148,7 +148,7 @@ export function TopBar({
 
         <button
           type="button"
-          className="top-bar__icon-btn"
+          className="top-bar__icon-btn top-bar__desktop-only"
           onClick={() => void toggleFullscreen()}
           title={isFullscreen ? 'Exit fullscreen' : 'Enter fullscreen'}
           aria-label="Toggle fullscreen"

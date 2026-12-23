@@ -1,8 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { CornerDownLeft, RotateCcw, Search, SunMoon, Terminal } from 'lucide-react';
+import {
+  CornerDownLeft,
+  Cpu,
+  FilePlus2,
+  FolderPlus,
+  Layers,
+  Maximize2,
+  RotateCcw,
+  Search,
+  Settings,
+  Sparkles,
+  SunMoon,
+  Terminal,
+  Trash2,
+  Wifi,
+} from 'lucide-react';
 import { APP_MANIFESTS } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import type { AppId, VfsNode } from '../kernel/types';
+import { TRASH_DIR, joinPath } from '../kernel/vfs';
 import { AppIcon, FileTypeIcon } from './AppIcon';
 
 interface LauncherProps {
@@ -13,8 +29,22 @@ interface LauncherProps {
 
 type SearchResult =
   | { kind: 'app'; id: string; appId: AppId; title: string; subtitle: string }
-  | { kind: 'file'; id: string; node: VfsNode; title: string; subtitle: string }
+  | { kind: 'file'; id: string; node: VfsNode; title: string; subtitle: string; badge?: string }
   | { kind: 'action'; id: string; title: string; subtitle: string; run: () => void };
+
+function findContentSnippet(content: string, qLower: string): { lineNo: number; snippet: string } | null {
+  const lines = content.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const idx = lines[i].toLowerCase().indexOf(qLower);
+    if (idx !== -1) {
+      const start = Math.max(0, idx - 24);
+      const raw = lines[i].trim();
+      const snippet = raw.length > 72 ? `${start > 0 ? '…' : ''}${lines[i].slice(start, start + 72).trim()}…` : raw;
+      return { lineNo: i + 1, snippet };
+    }
+  }
+  return null;
+}
 
 export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
   const [query, setQuery] = useState('');
@@ -30,7 +60,149 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
   }, [open]);
 
   const results = useMemo<SearchResult[]>(() => {
-    const q = query.trim().toLowerCase();
+    const trimmed = query.trim();
+    const isCommandMode = trimmed.startsWith('>');
+    const q = (isCommandMode ? trimmed.slice(1).trim() : trimmed).toLowerCase();
+
+    const allActions: SearchResult[] = [
+      {
+        kind: 'action',
+        id: 'act-theme',
+        title: 'Toggle Dark / Light Theme',
+        subtitle: 'Switch desktop appearance instantly',
+        run: () => {
+          const cur = kernel.getSnapshot().settings.theme;
+          void kernel.updateSettings({ theme: cur === 'dark' ? 'light' : 'dark' });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-net',
+        title: 'Toggle Linux Network (eth0)',
+        subtitle: kernel.linux.getSnapshot().networkEnabled
+          ? 'Disable Alpine Linux networking'
+          : 'Enable Alpine Linux networking',
+        run: () => {
+          const enabled = kernel.linux.getSnapshot().networkEnabled;
+          kernel.linux.setNetworkEnabled(!enabled);
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-alpine',
+        title: 'Open Alpine Linux Terminal',
+        subtitle: 'Launch the live Alpine Linux 3.25 console',
+        run: () => kernel.openApp('terminal', { tab: 'linux' }),
+      },
+      {
+        kind: 'action',
+        id: 'act-term',
+        title: 'New Quick Shell Session',
+        subtitle: 'Open a fresh akos-sh terminal window',
+        run: () => kernel.openApp('terminal', { tab: 'shell' }),
+      },
+      {
+        kind: 'action',
+        id: 'act-note',
+        title: 'New Note on Desktop',
+        subtitle: 'Create a Markdown note and open it in Editor',
+        run: () => {
+          const name = `Note-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.md`;
+          const path = joinPath('/home/user/Desktop', name);
+          void kernel.vfs.writeFile(path, `# ${name.replace(/\.md$/, '')}\n\n`).then(() => {
+            kernel.openPath(path);
+          });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-folder',
+        title: 'New Folder on Desktop',
+        subtitle: 'Create a new folder in /home/user/Desktop',
+        run: () => {
+          let i = 1;
+          let target = '/home/user/Desktop/New Folder';
+          while (kernel.vfs.exists(target)) target = `/home/user/Desktop/New Folder ${++i}`;
+          void kernel.vfs.mkdir(target, true).then(() => {
+            kernel.notify('Folder created', target, 'success', 'explorer');
+          });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-blur',
+        title: 'Toggle Glass Blur',
+        subtitle: 'Enable or disable translucent backdrop blur',
+        run: () => {
+          const cur = kernel.getSnapshot().settings.glassBlur;
+          void kernel.updateSettings({ glassBlur: !cur });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-fs',
+        title: 'Toggle Full Screen',
+        subtitle: 'Expand AKOS to fill the entire display',
+        run: () => {
+          if (document.fullscreenElement) {
+            void document.exitFullscreen().catch(() => {});
+          } else {
+            void document.documentElement.requestFullscreen?.().catch(() => {});
+          }
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-settings',
+        title: 'Open Settings',
+        subtitle: 'Appearance, Desktop, Storage, and Kernel options',
+        run: () => kernel.openApp('settings'),
+      },
+      {
+        kind: 'action',
+        id: 'act-clear-notes',
+        title: 'Clear Notification History',
+        subtitle: 'Remove all notifications from Control Center',
+        run: () => kernel.clearNotificationHistory(),
+      },
+      {
+        kind: 'action',
+        id: 'act-ws1',
+        title: 'Switch to Workspace 1',
+        subtitle: 'Jump to virtual desktop 1',
+        run: () => kernel.switchWorkspace(0),
+      },
+      {
+        kind: 'action',
+        id: 'act-ws2',
+        title: 'Switch to Workspace 2',
+        subtitle: 'Jump to virtual desktop 2',
+        run: () => kernel.switchWorkspace(1),
+      },
+      {
+        kind: 'action',
+        id: 'act-ws3',
+        title: 'Switch to Workspace 3',
+        subtitle: 'Jump to virtual desktop 3',
+        run: () => kernel.switchWorkspace(2),
+      },
+      {
+        kind: 'action',
+        id: 'act-reboot',
+        title: 'Replay Boot Sequence',
+        subtitle: 'Re-run kernel startup log splash',
+        run: () => kernel.replayBoot(),
+      },
+    ];
+
+    const filteredActions = allActions.filter(
+      (a) => !q || a.title.toLowerCase().includes(q) || a.subtitle.toLowerCase().includes(q),
+    );
+
+    if (isCommandMode) {
+      return filteredActions;
+    }
+
     const apps: SearchResult[] = APP_MANIFESTS.filter(
       (m) =>
         !q ||
@@ -46,50 +218,46 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
       subtitle: m.description,
     }));
 
-    const files: SearchResult[] = q
-      ? kernel.vfs
-          .search(q)
-          .slice(0, 8)
-          .map((node) => ({
-            kind: 'file',
-            id: `file-${node.path}`,
-            node,
-            title: node.name,
-            subtitle: node.path,
-          }))
-      : [];
+    const files: SearchResult[] = [];
+    if (q) {
+      const seenPaths = new Set<string>();
+      for (const node of kernel.vfs.search(q).slice(0, 6)) {
+        if (node.path.startsWith(TRASH_DIR)) continue;
+        seenPaths.add(node.path);
+        files.push({
+          kind: 'file',
+          id: `file-${node.path}`,
+          node,
+          title: node.name,
+          subtitle: node.path,
+          badge: 'File',
+        });
+      }
+      // Full-text content search across non-binary files in /home/user
+      if (q.length >= 2) {
+        const homeNodes = kernel.vfs.walk('/home/user');
+        for (const node of homeNodes) {
+          if (files.length >= 12) break;
+          if (node.type !== 'file' || seenPaths.has(node.path)) continue;
+          if (node.path.startsWith(TRASH_DIR)) continue;
+          if (!node.content || node.content.startsWith('data:')) continue;
+          const match = findContentSnippet(node.content, q);
+          if (match) {
+            seenPaths.add(node.path);
+            files.push({
+              kind: 'file',
+              id: `content-${node.path}`,
+              node,
+              title: node.name,
+              subtitle: `L${match.lineNo}: ${match.snippet}`,
+              badge: 'Match',
+            });
+          }
+        }
+      }
+    }
 
-    const allActions: SearchResult[] = [
-      {
-        kind: 'action',
-        id: 'act-theme',
-        title: 'Toggle Dark / Light Theme',
-        subtitle: 'Switch desktop appearance instantly',
-        run: () => {
-          const cur = kernel.getSnapshot().settings.theme;
-          void kernel.updateSettings({ theme: cur === 'dark' ? 'light' : 'dark' });
-        },
-      },
-      {
-        kind: 'action',
-        id: 'act-term',
-        title: 'New Terminal Session',
-        subtitle: 'Open a fresh AKOS shell window',
-        run: () => kernel.openApp('terminal'),
-      },
-      {
-        kind: 'action',
-        id: 'act-reboot',
-        title: 'Replay Boot Sequence',
-        subtitle: 'Re-run kernel startup log splash',
-        run: () => kernel.replayBoot(),
-      },
-    ];
-    const actions = allActions.filter(
-      (a) => !q || a.title.toLowerCase().includes(q) || a.subtitle.toLowerCase().includes(q),
-    );
-
-    return [...apps, ...files, ...actions];
+    return [...apps, ...files, ...(q ? filteredActions : filteredActions.slice(0, 4))];
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [query, vfsVersion]);
 
@@ -109,6 +277,21 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
     } else {
       item.run();
     }
+  };
+
+  const renderActionIcon = (id: string) => {
+    if (id === 'act-theme') return <SunMoon size={16} />;
+    if (id === 'act-net') return <Wifi size={16} />;
+    if (id === 'act-alpine') return <Cpu size={16} />;
+    if (id === 'act-term') return <Terminal size={16} />;
+    if (id === 'act-note') return <FilePlus2 size={16} />;
+    if (id === 'act-folder') return <FolderPlus size={16} />;
+    if (id === 'act-blur') return <Sparkles size={16} />;
+    if (id === 'act-fs') return <Maximize2 size={16} />;
+    if (id === 'act-settings') return <Settings size={16} />;
+    if (id === 'act-clear-notes') return <Trash2 size={16} />;
+    if (id.startsWith('act-ws')) return <Layers size={16} />;
+    return <RotateCcw size={16} />;
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
@@ -144,7 +327,7 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search apps, files in VFS, or system actions…"
+            placeholder="Search apps, files, file contents, or type > for commands…"
             autoComplete="off"
             spellCheck={false}
           />
@@ -153,7 +336,7 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
 
         <div className="launcher__body">
           {results.length === 0 ? (
-            <div className="launcher__empty">No matching apps or files for “{query}”.</div>
+            <div className="launcher__empty">No matching apps, files, or commands for “{query}”.</div>
           ) : (
             results.map((item, idx) => (
               <button
@@ -167,11 +350,7 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
                   {item.kind === 'app' && <AppIcon appId={item.appId} size="sm" />}
                   {item.kind === 'file' && <FileTypeIcon node={item.node} size={18} />}
                   {item.kind === 'action' && (
-                    <span className="launcher__action-tile">
-                      {item.id === 'act-theme' && <SunMoon size={16} />}
-                      {item.id === 'act-term' && <Terminal size={16} />}
-                      {item.id === 'act-reboot' && <RotateCcw size={16} />}
-                    </span>
+                    <span className="launcher__action-tile">{renderActionIcon(item.id)}</span>
                   )}
                 </span>
                 <span className="launcher__item-text">
@@ -179,7 +358,7 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
                   <span className="launcher__item-sub">{item.subtitle}</span>
                 </span>
                 <span className="launcher__item-meta">
-                  {item.kind === 'app' ? 'App' : item.kind === 'file' ? 'File' : 'Action'}
+                  {item.kind === 'app' ? 'App' : item.kind === 'file' ? item.badge ?? 'File' : 'Command'}
                   {idx === selectedIndex && <CornerDownLeft size={12} />}
                 </span>
               </button>
@@ -189,7 +368,8 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
 
         <div className="launcher__footer">
           <span>↑↓ Navigate</span>
-          <span>↵ Launch</span>
+          <span>↵ Run</span>
+          <span>&gt; Commands</span>
           <span>Esc Close</span>
         </div>
       </div>

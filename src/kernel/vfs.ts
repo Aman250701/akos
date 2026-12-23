@@ -271,9 +271,9 @@ const DEFAULT_MOUNTS: MountEntry[] = [
   {
     mountPoint: '/mnt/linux',
     fsType: '9p-v86',
-    source: 'v86://alpine-3.25|buildroot-6.8',
+    source: 'v86://alpine-3.25',
     status: 'mounted',
-    description: 'Live two-way 9P host share bridged to /mnt/home/user inside Alpine 3.25 or Buildroot 6.8.',
+    description: 'Live two-way 9P host share bridged to /mnt/home/user inside Alpine Linux 3.25.',
   },
 ];
 
@@ -560,8 +560,8 @@ Type 'help' inside Terminal for the complete command reference.
         path: '/mnt/linux/README.txt',
         content: `Mount Point: /mnt/linux (9p-v86)
 
-AKOS includes a real x86-to-WASM Linux 6.8 VM powered by v86 + Buildroot.
-Open Terminal -> "Linux VM (v86)" and click "Boot Linux 6.8" to start it.
+AKOS includes a real x86-to-WASM Alpine Linux 3.25 VM powered by v86.
+Open Terminal -> "Alpine Linux" and click "Boot Alpine 3.25" to start it.
 
 All of /home/user (Desktop, Documents, Downloads, Pictures) syncs live
 two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).

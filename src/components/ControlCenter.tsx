@@ -65,7 +65,7 @@ export function ControlCenter({ open, onClose, settings, history }: ControlCente
   if (!open) return null;
 
   const vmRunning = vm.status === 'running' || vm.status === 'booting';
-  const vmLabel = vm.distro === 'alpine' ? 'Alpine 3.25' : 'Buildroot 6.8';
+  const vmLabel = 'Alpine 3.25';
 
   return (
     <div ref={panelRef} className="control-center" role="dialog" aria-label="Control Center">

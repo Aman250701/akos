@@ -9,12 +9,17 @@ import {
   FileText,
   Folder,
   FolderOpen,
+  FolderPlus,
+  History,
   PanelLeft,
+  Pencil,
   PenLine,
   Play,
   Plus,
+  RotateCcw,
   Save,
   Search,
+  Trash2,
   WrapText,
   X,
 } from 'lucide-react';
@@ -27,8 +32,14 @@ import {
   readLocalTextFile,
   writeLocalTextFile,
 } from '../kernel/localMount';
+import {
+  listFileRevisions,
+  renameFileRevisions,
+  saveFileRevision,
+  type FileRevision,
+} from '../kernel/revisions';
 import type { WindowState } from '../kernel/types';
-import { basename, joinPath, normalizePath } from '../kernel/vfs';
+import { basename, dirname, joinPath, normalizePath } from '../kernel/vfs';
 
 interface EditorProps {
   win: WindowState;
@@ -47,6 +58,51 @@ interface EditorTab {
 }
 
 const AUTOSAVE_KEY = 'akos_editor_autosave';
+const EDITOR_TABS_KEY = 'akos_editor_tabs_v1';
+
+interface SavedEditorTabs {
+  paths: string[];
+  activePath: string | null;
+}
+
+function loadInitialEditorTabs(launchPath: string | null): { tabs: EditorTab[]; activeId: string } {
+  const initialTabs: EditorTab[] = [];
+  let savedActivePath: string | null = null;
+
+  try {
+    const raw = window.localStorage.getItem(EDITOR_TABS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as SavedEditorTabs;
+      if (Array.isArray(parsed.paths)) {
+        for (const p of parsed.paths.slice(0, 12)) {
+          if (typeof p === 'string' && !isLocalPath(p) && kernel.vfs.exists(p)) {
+            if (!initialTabs.some((t) => t.filePath === p)) {
+              initialTabs.push(makeTab(p));
+            }
+          }
+        }
+      }
+      if (typeof parsed.activePath === 'string') savedActivePath = parsed.activePath;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+
+  if (launchPath) {
+    const existing = initialTabs.find((t) => t.filePath === launchPath);
+    if (existing) return { tabs: initialTabs, activeId: existing.id };
+    const launched = makeTab(launchPath);
+    return { tabs: [...initialTabs, launched], activeId: launched.id };
+  }
+
+  if (initialTabs.length > 0) {
+    const active = initialTabs.find((t) => t.filePath === savedActivePath) ?? initialTabs[0];
+    return { tabs: initialTabs, activeId: active.id };
+  }
+
+  const blank = makeTab(null);
+  return { tabs: [blank], activeId: blank.id };
+}
 
 function getRunCommand(filePath: string): string | null {
   const lower = filePath.toLowerCase();
@@ -199,9 +255,17 @@ interface TreeNodeProps {
   depth: number;
   expanded: Set<string>;
   activePath: string | null;
+  selectedDir: string;
+  renamingPath: string | null;
+  renameDraft: string;
   vfsVersion: number;
   onToggleDir: (path: string) => void;
   onOpenFile: (path: string) => void;
+  onStartRename: (path: string, currentName: string) => void;
+  onRenameDraftChange: (val: string) => void;
+  onCommitRename: () => void;
+  onCancelRename: () => void;
+  onTrashNode: (path: string) => void;
 }
 
 function EditorTreeBranch({
@@ -209,9 +273,17 @@ function EditorTreeBranch({
   depth,
   expanded,
   activePath,
+  selectedDir,
+  renamingPath,
+  renameDraft,
   vfsVersion,
   onToggleDir,
   onOpenFile,
+  onStartRename,
+  onRenameDraftChange,
+  onCommitRename,
+  onCancelRename,
+  onTrashNode,
 }: TreeNodeProps) {
   const children = useMemo(() => {
     void vfsVersion;
@@ -233,42 +305,98 @@ function EditorTreeBranch({
       {children.map((node) => {
         const isDir = node.type === 'directory';
         const isOpen = isDir && expanded.has(node.path);
-        const isActive = !isDir && node.path === activePath;
+        const isActive = (!isDir && node.path === activePath) || (isDir && node.path === selectedDir);
+        const isRenaming = renamingPath === node.path;
         return (
           <div key={node.path}>
-            <button
-              type="button"
-              className={`editor-tree__item ${isActive ? 'editor-tree__item--active' : ''}`}
+            <div
+              className={`editor-tree__row ${isActive ? 'editor-tree__row--active' : ''}`}
               style={{ paddingLeft: `${8 + depth * 12}px` }}
-              onClick={() => (isDir ? onToggleDir(node.path) : onOpenFile(node.path))}
-              title={node.path}
             >
-              {isDir ? (
-                <>
-                  {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                  {isOpen ? (
-                    <FolderOpen size={13} className="editor-tree__dir-icon" />
-                  ) : (
-                    <Folder size={13} className="editor-tree__dir-icon" />
-                  )}
-                </>
+              {isRenaming ? (
+                <input
+                  type="text"
+                  className="editor-tree__rename-input"
+                  value={renameDraft}
+                  autoFocus
+                  onChange={(e) => onRenameDraftChange(e.target.value)}
+                  onBlur={onCommitRename}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') onCommitRename();
+                    if (e.key === 'Escape') onCancelRename();
+                  }}
+                />
               ) : (
                 <>
-                  <span className="editor-tree__spacer" />
-                  <FileText size={13} className="editor-tree__file-icon" />
+                  <button
+                    type="button"
+                    className={`editor-tree__item ${!isDir && node.path === activePath ? 'editor-tree__item--active' : ''}`}
+                    onClick={() => (isDir ? onToggleDir(node.path) : onOpenFile(node.path))}
+                    title={node.path}
+                  >
+                    {isDir ? (
+                      <>
+                        {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                        {isOpen ? (
+                          <FolderOpen size={13} className="editor-tree__dir-icon" />
+                        ) : (
+                          <Folder size={13} className="editor-tree__dir-icon" />
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="editor-tree__spacer" />
+                        <FileText size={13} className="editor-tree__file-icon" />
+                      </>
+                    )}
+                    <span className="editor-tree__label">{node.name}</span>
+                  </button>
+                  <span className="editor-tree__actions">
+                    <button
+                      type="button"
+                      className="editor-tree__act"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onStartRename(node.path, node.name);
+                      }}
+                      title="Rename"
+                      aria-label={`Rename ${node.name}`}
+                    >
+                      <Pencil size={11} />
+                    </button>
+                    <button
+                      type="button"
+                      className="editor-tree__act editor-tree__act--danger"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onTrashNode(node.path);
+                      }}
+                      title="Move to Recycle Bin"
+                      aria-label={`Trash ${node.name}`}
+                    >
+                      <Trash2 size={11} />
+                    </button>
+                  </span>
                 </>
               )}
-              <span className="editor-tree__label">{node.name}</span>
-            </button>
+            </div>
             {isDir && isOpen && (
               <EditorTreeBranch
                 dirPath={node.path}
                 depth={depth + 1}
                 expanded={expanded}
                 activePath={activePath}
+                selectedDir={selectedDir}
+                renamingPath={renamingPath}
+                renameDraft={renameDraft}
                 vfsVersion={vfsVersion}
                 onToggleDir={onToggleDir}
                 onOpenFile={onOpenFile}
+                onStartRename={onStartRename}
+                onRenameDraftChange={onRenameDraftChange}
+                onCommitRename={onCommitRename}
+                onCancelRename={onCancelRename}
+                onTrashNode={onTrashNode}
               />
             )}
           </div>
@@ -279,8 +407,9 @@ function EditorTreeBranch({
 }
 
 export function Editor({ win, vfsVersion }: EditorProps) {
-  const [tabs, setTabs] = useState<EditorTab[]>(() => [makeTab(win.launchArgs?.filePath ?? null)]);
-  const [activeId, setActiveId] = useState<string>(() => tabs[0]?.id ?? '');
+  const initState = useMemo(() => loadInitialEditorTabs(win.launchArgs?.filePath ?? null), []); // eslint-disable-line react-hooks/exhaustive-deps
+  const [tabs, setTabs] = useState<EditorTab[]>(initState.tabs);
+  const [activeId, setActiveId] = useState<string>(initState.activeId);
   const [wrap, setWrap] = useState(true);
   const [showSidebar, setShowSidebar] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
@@ -294,8 +423,13 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         '/home/user/Documents/projects',
       ]),
   );
-  const [creatingFile, setCreatingFile] = useState(false);
-  const [newFileName, setNewFileName] = useState('');
+  const [selectedDir, setSelectedDir] = useState('/home/user/Documents');
+  const [createKind, setCreateKind] = useState<'file' | 'folder' | null>(null);
+  const [newEntryName, setNewEntryName] = useState('');
+  const [renamingPath, setRenamingPath] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [showHistory, setShowHistory] = useState(false);
+  const [revisions, setRevisions] = useState<FileRevision[]>([]);
   const [autosave, setAutosave] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(AUTOSAVE_KEY);
@@ -365,6 +499,37 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${activeName} — Notes & Code`);
   }, [activeName, isDirty, win.id]);
 
+  // Persist open VFS tabs so refreshing restores your exact workspace
+  useEffect(() => {
+    try {
+      const vfsPaths = tabs
+        .map((t) => t.filePath)
+        .filter((p): p is string => Boolean(p && !isLocalPath(p)));
+      const payload: SavedEditorTabs = {
+        paths: vfsPaths,
+        activePath: activeTab?.filePath && !isLocalPath(activeTab.filePath) ? activeTab.filePath : null,
+      };
+      window.localStorage.setItem(EDITOR_TABS_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [tabs, activeTab?.filePath]);
+
+  // Reload revision list when History drawer opens or active file changes
+  useEffect(() => {
+    if (!showHistory || !activeTab?.filePath || isLocalPath(activeTab.filePath)) {
+      setRevisions([]);
+      return;
+    }
+    let cancelled = false;
+    void listFileRevisions(normalizePath(activeTab.filePath)).then((list) => {
+      if (!cancelled) setRevisions(list);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [showHistory, activeTab?.filePath, lastAutosaved]);
+
   // Warn before unloading browser tab when any buffer has unsaved changes
   const anyDirty = tabs.some((t) => t.content !== t.savedContent);
   useEffect(() => {
@@ -400,6 +565,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     const snapshotContent = activeTab.content;
     const timer = window.setTimeout(() => {
       void kernel.vfs.writeFile(targetPath, snapshotContent).then(() => {
+        void saveFileRevision(targetPath, snapshotContent);
         setTabs((prev) =>
           prev.map((t) =>
             t.id === targetId && t.content === snapshotContent
@@ -414,6 +580,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   }, [autosave, activeTab]);
 
   const toggleDir = (path: string) => {
+    setSelectedDir(path);
     setExpandedDirs((prev) => {
       const next = new Set(prev);
       if (next.has(path)) next.delete(path);
@@ -422,18 +589,82 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     });
   };
 
-  const handleQuickCreateFile = async (e: React.FormEvent) => {
+  const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = newFileName.trim().replace(/[\\/]/g, '-');
-    setCreatingFile(false);
-    setNewFileName('');
-    if (!raw) return;
-    const dest = joinPath('/home/user/Documents', raw);
+    const kind = createKind;
+    const raw = newEntryName.trim().replace(/[\\/]/g, '-');
+    setCreateKind(null);
+    setNewEntryName('');
+    if (!raw || !kind) return;
+    const dest = joinPath(selectedDir, raw);
+    if (kind === 'folder') {
+      await kernel.vfs.mkdir(dest, true);
+      setExpandedDirs((prev) => new Set(prev).add(selectedDir).add(dest));
+      setSelectedDir(dest);
+      kernel.notify('Folder created', dest, 'success', 'editor');
+      return;
+    }
     if (!kernel.vfs.exists(dest)) {
       await kernel.vfs.writeFile(dest, raw.toLowerCase().endsWith('.md') ? `# ${raw.replace(/\.md$/i, '')}\n\n` : '');
     }
-    setExpandedDirs((prev) => new Set(prev).add('/home/user/Documents'));
+    setExpandedDirs((prev) => new Set(prev).add(selectedDir));
     openInTab(dest);
+  };
+
+  const commitTreeRename = async () => {
+    if (!renamingPath) return;
+    const oldPath = renamingPath;
+    const raw = renameDraft.trim().replace(/[\\/]/g, '-');
+    setRenamingPath(null);
+    if (!raw || raw === basename(oldPath)) return;
+    const nextPath = joinPath(dirname(oldPath), raw);
+    try {
+      await kernel.vfs.rename(oldPath, nextPath);
+      await renameFileRevisions(oldPath, nextPath);
+      kernel.pushUndo({ kind: 'rename', from: oldPath, to: nextPath, label: basename(oldPath) });
+      setTabs((prev) =>
+        prev.map((t) => {
+          if (t.filePath === oldPath) return { ...t, filePath: nextPath };
+          if (t.filePath?.startsWith(`${oldPath}/`)) {
+            return { ...t, filePath: nextPath + t.filePath.slice(oldPath.length) };
+          }
+          return t;
+        }),
+      );
+      if (selectedDir === oldPath) setSelectedDir(nextPath);
+      kernel.notify('Renamed', `${basename(oldPath)} → ${raw}`, 'success', 'editor');
+    } catch (err) {
+      kernel.notify('Rename failed', err instanceof Error ? err.message : String(err), 'error', 'editor');
+    }
+  };
+
+  const trashFromTree = async (targetPath: string) => {
+    try {
+      const moved = await kernel.vfs.moveToTrash(targetPath);
+      kernel.pushUndo({
+        kind: 'trash',
+        trashPath: moved.path,
+        originalPath: targetPath,
+        label: basename(targetPath),
+      });
+      setTabs((prev) => {
+        const remaining = prev.filter(
+          (t) => t.filePath !== targetPath && !t.filePath?.startsWith(`${targetPath}/`),
+        );
+        if (remaining.length === 0) {
+          const blank = makeTab(null);
+          setActiveId(blank.id);
+          return [blank];
+        }
+        if (!remaining.some((t) => t.id === activeId)) {
+          setActiveId(remaining[0].id);
+        }
+        return remaining;
+      });
+      kernel.notify('Moved to Recycle Bin', `${basename(targetPath)} (Ctrl+Z in Files to undo)`, 'info', 'editor');
+    } catch (err) {
+      kernel.notify('Delete failed', err instanceof Error ? err.message : String(err), 'error', 'editor');
+    }
   };
 
   const updateActiveTab = (patch: Partial<EditorTab>) => {
@@ -473,6 +704,10 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     }
     const norm = normalizePath(dest);
     await kernel.vfs.writeFile(norm, activeTab.content);
+    await saveFileRevision(norm, activeTab.content);
+    if (showHistory) {
+      setRevisions(await listFileRevisions(norm));
+    }
     updateActiveTab({ filePath: norm, savedContent: activeTab.content });
     setShowSaveAs(false);
     kernel.notify('Saved', `Wrote ${norm}`, 'success', 'editor');
@@ -661,6 +896,21 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           </button>
         )}
         <div className="explorer__spacer" />
+        {activeTab?.filePath && !isLocalPath(activeTab.filePath) && (
+          <button
+            type="button"
+            className={`tool-btn ${showHistory ? 'tool-btn--active' : ''}`}
+            onClick={() => {
+              setShowHistory((v) => !v);
+              setShowOpen(false);
+              setShowSaveAs(false);
+            }}
+            title="View file revision history"
+          >
+            <History size={13} />
+            <span>History</span>
+          </button>
+        )}
         <button
           type="button"
           className={`tool-btn ${autosave ? 'tool-btn--active' : ''}`}
@@ -729,6 +979,42 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         </div>
       )}
 
+      {showHistory && (
+        <div className="editor__drawer">
+          <div className="editor__drawer-title">
+            Revision History — {activeTab?.filePath}
+          </div>
+          {revisions.length === 0 ? (
+            <div className="muted small">
+              No saved revisions yet. Edit and save this file to capture snapshots.
+            </div>
+          ) : (
+            <div className="editor__file-list">
+              {revisions.map((rev) => (
+                <div key={rev.id} className="editor__file-item">
+                  <span>
+                    {new Date(rev.savedAt).toLocaleString()}
+                    <span className="muted mono"> · {rev.size} B</span>
+                  </span>
+                  <button
+                    type="button"
+                    className="tool-btn"
+                    onClick={() => {
+                      updateActiveTab({ content: rev.content });
+                      setShowHistory(false);
+                      kernel.notify('Revision restored', 'Press Save (or wait for Autosave) to keep it.', 'info', 'editor');
+                    }}
+                  >
+                    <RotateCcw size={11} />
+                    <span>Restore</span>
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
       {showSaveAs && (
         <form
           className="editor__drawer editor__saveas"
@@ -753,29 +1039,44 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         {showSidebar && (
           <aside className="editor-tree">
             <div className="editor-tree__head">
-              <span>Home Files</span>
-              <button
-                type="button"
-                className="icon-btn"
-                title="New file in /home/user/Documents"
-                onClick={() => {
-                  setCreatingFile((v) => !v);
-                  setNewFileName('note.md');
-                }}
-              >
-                <FilePlus2 size={13} />
-              </button>
+              <span title={`New items create inside ${selectedDir}`}>
+                {basename(selectedDir) || 'Home'}
+              </span>
+              <span className="editor-tree__head-btns">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={`New file in ${selectedDir}`}
+                  onClick={() => {
+                    setCreateKind('file');
+                    setNewEntryName('note.md');
+                  }}
+                >
+                  <FilePlus2 size={13} />
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  title={`New folder in ${selectedDir}`}
+                  onClick={() => {
+                    setCreateKind('folder');
+                    setNewEntryName('new-folder');
+                  }}
+                >
+                  <FolderPlus size={13} />
+                </button>
+              </span>
             </div>
-            {creatingFile && (
-              <form className="editor-tree__new" onSubmit={(e) => void handleQuickCreateFile(e)}>
+            {createKind && (
+              <form className="editor-tree__new" onSubmit={(e) => void handleQuickCreate(e)}>
                 <input
                   type="text"
-                  value={newFileName}
-                  onChange={(e) => setNewFileName(e.target.value)}
-                  placeholder="file.md"
+                  value={newEntryName}
+                  onChange={(e) => setNewEntryName(e.target.value)}
+                  placeholder={createKind === 'folder' ? 'folder-name' : 'file.md'}
                   autoFocus
                   onKeyDown={(e) => {
-                    if (e.key === 'Escape') setCreatingFile(false);
+                    if (e.key === 'Escape') setCreateKind(null);
                   }}
                 />
               </form>
@@ -786,9 +1087,20 @@ export function Editor({ win, vfsVersion }: EditorProps) {
                 depth={0}
                 expanded={expandedDirs}
                 activePath={activeTab?.filePath ?? null}
+                selectedDir={selectedDir}
+                renamingPath={renamingPath}
+                renameDraft={renameDraft}
                 vfsVersion={vfsVersion}
                 onToggleDir={toggleDir}
                 onOpenFile={openInTab}
+                onStartRename={(p, n) => {
+                  setRenamingPath(p);
+                  setRenameDraft(n);
+                }}
+                onRenameDraftChange={setRenameDraft}
+                onCommitRename={() => void commitTreeRename()}
+                onCancelRename={() => setRenamingPath(null)}
+                onTrashNode={(p) => void trashFromTree(p)}
               />
             </div>
           </aside>
@@ -839,8 +1151,9 @@ export function Editor({ win, vfsVersion }: EditorProps) {
               ? ` · Autosaved ${lastAutosaved}`
               : ''}
         </span>
-        <span className="muted">
-          Ln {linesCount} · {wordsCount} words · {content.length} chars · CodeMirror 6
+        <span className="muted editor__meta">
+          Ln {linesCount} · {wordsCount}w · {content.length}c
+          <span className="editor__engine"> · CodeMirror 6</span>
         </span>
       </footer>
 

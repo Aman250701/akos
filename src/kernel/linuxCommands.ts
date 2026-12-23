@@ -66,18 +66,16 @@ export function buildRepoEnsureCommand(alpineVersion = ALPINE_VERSION): string {
  * Any background job MUST be last so we never emit invalid "&;".
  */
 export function buildLinuxInitCommand(
-  distro: 'alpine' | 'buildroot',
   hasRelay: boolean,
   alpineVersion = ALPINE_VERSION,
 ): string {
-  const cmds: string[] = [];
+  const cmds: string[] = [
+    'modprobe virtio_net 9pnet_virtio 9p 2>/dev/null || true',
+    'mkdir -p /mnt',
+  ];
 
-  if (distro === 'alpine') {
-    cmds.push('modprobe virtio_net 9pnet_virtio 9p 2>/dev/null || true');
-    cmds.push('mkdir -p /mnt');
-    if (hasRelay) {
-      cmds.push(buildRepoWriteCommand(alpineVersion));
-    }
+  if (hasRelay) {
+    cmds.push(buildRepoWriteCommand(alpineVersion));
   }
 
   cmds.push(
@@ -88,7 +86,7 @@ export function buildLinuxInitCommand(
   );
   cmds.push(`cd /mnt${HOME_ROOT} && ls`);
 
-  if (distro === 'alpine' && hasRelay) {
+  if (hasRelay) {
     cmds.push(
       `(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet && (apk update >/dev/null 2>&1 && echo ${APK_OK_MARKER} || echo ${APK_ERR_MARKER})) &`,
     );
@@ -97,23 +95,11 @@ export function buildLinuxInitCommand(
   return cmds.join('; ');
 }
 
-export function buildBringUpNetworkCommand(
-  distro: 'alpine' | 'buildroot',
-  alpineVersion = ALPINE_VERSION,
-): string {
-  if (distro !== 'alpine') {
-    return 'modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0';
-  }
+export function buildBringUpNetworkCommand(alpineVersion = ALPINE_VERSION): string {
   return `${buildRepoEnsureCommand(alpineVersion)}; modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0 && (apk update && echo ${APK_OK_MARKER} || echo ${APK_ERR_MARKER})`;
 }
 
-export function buildEnableNetworkCommand(
-  distro: 'alpine' | 'buildroot',
-  alpineVersion = ALPINE_VERSION,
-): string {
-  if (distro !== 'alpine') {
-    return '(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet) &';
-  }
+export function buildEnableNetworkCommand(alpineVersion = ALPINE_VERSION): string {
   return `${buildRepoEnsureCommand(alpineVersion)}; (ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet && (ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 && echo ${APK_OK_MARKER} || (apk update >/dev/null 2>&1 && echo ${APK_OK_MARKER} || echo ${APK_ERR_MARKER}))) &`;
 }
 

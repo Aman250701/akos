@@ -17,7 +17,7 @@ import type { KernelEventMap } from './types';
 import { guessMimeType, type VirtualFileSystem } from './vfs';
 
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
-export type LinuxDistro = 'alpine' | 'buildroot';
+export type LinuxDistro = 'alpine';
 export type LinuxNetworkState = 'offline' | 'connecting' | 'connected';
 export type ApkIndexState = 'idle' | 'updating' | 'ready' | 'error';
 export type RelayHealthState = 'unknown' | 'checking' | 'ok' | 'down';
@@ -119,7 +119,6 @@ const VM_PATHS = {
   wasm: '/vm/v86.wasm',
   bios: '/vm/seabios.bin',
   vgaBios: '/vm/vgabios.bin',
-  buildrootBzimage: '/vm/buildroot-bzimage68.bin',
   alpineKernel: '/vm/alpine-vmlinuz-virt',
   alpineInitrd: '/vm/alpine-initramfs-virt',
   alpineIso: '/vm/alpine-virt-3.25.1-x86.iso',
@@ -432,9 +431,9 @@ export class LinuxVmManager {
       this.setState({
         networkEnabled: true,
         networkState: 'connecting',
-        apkState: this.state.distro === 'alpine' ? 'updating' : 'idle',
+        apkState: 'updating',
       });
-      this.emulator.serial0_send(`${buildEnableNetworkCommand(this.state.distro, ALPINE_VERSION)}\n`);
+      this.emulator.serial0_send(`${buildEnableNetworkCommand(ALPINE_VERSION)}\n`);
       this.onNotify('Network enabled', 'Bringing Linux VM eth0 back online…', 'success');
     } else {
       this.setState({ relayUrl: relay, networkEnabled: true });
@@ -492,10 +491,10 @@ export class LinuxVmManager {
       window.setTimeout(() => {
         if (!this.emulator || this.state.status !== 'running') return;
         const hasRelay = Boolean(this.state.relayUrl);
-        if (this.state.distro === 'alpine' && hasRelay) {
+        if (hasRelay) {
           this.setState({ networkState: 'connecting', apkState: 'updating' });
         }
-        const initCmd = buildLinuxInitCommand(this.state.distro, hasRelay, ALPINE_VERSION);
+        const initCmd = buildLinuxInitCommand(hasRelay, ALPINE_VERSION);
         this.emulator.serial0_send(`${initCmd}\n`);
         this.setState({ shellReady: true });
         if (this.pendingCommands.length > 0) {
@@ -508,8 +507,8 @@ export class LinuxVmManager {
           }, 500);
         }
         this.onNotify(
-          `${this.state.distro === 'alpine' ? 'Alpine Linux 3.25' : 'Buildroot Linux 6.8'} ready`,
-          'Open Terminal → Linux VM (v86) to use your synced shell.',
+          'Alpine Linux 3.25 ready',
+          'Open Terminal → Alpine Linux to use your synced shell.',
           'success',
         );
       }, 180);
@@ -525,33 +524,28 @@ export class LinuxVmManager {
         .then((r) => r.ok)
         .catch(() => false);
 
-    const [wasm, bios, vga, br, ak, ai, aiso] = await Promise.all([
+    const [wasm, bios, vga, ak, ai, aiso] = await Promise.all([
       probe(VM_PATHS.wasm),
       probe(VM_PATHS.bios),
       probe(VM_PATHS.vgaBios),
-      probe(VM_PATHS.buildrootBzimage),
       probe(VM_PATHS.alpineKernel),
       probe(VM_PATHS.alpineInitrd),
       probe(VM_PATHS.alpineIso),
     ]);
-    const baseOk = wasm && bios && vga;
     const result: Record<LinuxDistro, boolean> = {
-      alpine: baseOk && ak && ai && aiso,
-      buildroot: baseOk && br,
+      alpine: wasm && bios && vga && ak && ai && aiso,
     };
     this.setState({ assetsReady: result });
     return result;
   }
 
-  async start(overrideDistro?: LinuxDistro): Promise<void> {
+  async start(): Promise<void> {
     if (this.state.status === 'booting' || this.state.status === 'running') {
       return;
     }
 
-    const distro = overrideDistro ?? this.state.distro;
     const relayUrl = this.state.relayUrl.trim();
-    const isAlpine = distro === 'alpine';
-    const memMb = isAlpine ? 256 : 128;
+    const memMb = 256;
 
     this.byteBuffer = [];
     this.knownGuestFiles.clear();
@@ -561,7 +555,7 @@ export class LinuxVmManager {
     this.serialTail = '';
 
     this.setState({
-      distro,
+      distro: 'alpine',
       status: 'booting',
       error: null,
       progressText: 'Checking VM runtime assets…',
@@ -580,10 +574,10 @@ export class LinuxVmManager {
     this.bootHadNet = Boolean(relayUrl);
 
     const ready = await this.checkAssets(true);
-    if (!ready[distro]) {
+    if (!ready.alpine) {
       this.setState({
         status: 'error',
-        error: `Assets for ${isAlpine ? 'Alpine Linux 3.25' : 'Buildroot 6.8'} are missing in public/vm/. Run \`npm run vm:setup\` to download them.`,
+        error: 'Assets for Alpine Linux 3.25 are missing in public/vm/. Run `npm run vm:setup` to download them.',
         progressText: '',
       });
       return;
@@ -591,15 +585,13 @@ export class LinuxVmManager {
 
     try {
       this.setState({
-        progressText: `Starting ${isAlpine ? 'Alpine Linux 3.25' : 'Buildroot 6.8'} (${memMb} MB RAM)…`,
+        progressText: `Starting Alpine Linux 3.25 (${memMb} MB RAM)…`,
       });
 
       const proc = this.procs.spawnDaemon({
         appId: 'linux',
-        name: isAlpine ? 'v86-alpine' : 'v86-buildroot',
-        command: isAlpine
-          ? `v86 --alpine=3.25 --mem=${memMb}M${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`
-          : `v86 --bzimage=buildroot-bzimage68.bin --mem=${memMb}M`,
+        name: 'v86-alpine',
+        command: `v86 --alpine=3.25 --mem=${memMb}M${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`,
         user: 'root',
         memoryMb: memMb,
       });
@@ -613,27 +605,21 @@ export class LinuxVmManager {
         vga_memory_size: 4 * 1024 * 1024,
         bios: { url: VM_PATHS.bios },
         vga_bios: { url: VM_PATHS.vgaBios },
+        bzimage: { url: VM_PATHS.alpineKernel },
+        initrd: { url: VM_PATHS.alpineInitrd },
+        cdrom: {
+          url: VM_PATHS.alpineIso,
+          async: true,
+          size: ALPINE_ISO_SIZE,
+        },
+        cmdline:
+          'console=ttyS0,115200 modules=loop,squashfs,sd-mod,usb-storage,sr_mod,ata_piix,virtio_net,9pnet_virtio,9p tsc=reliable mitigations=off quiet',
         filesystem: {},
         disable_keyboard: true,
         disable_mouse: true,
         disable_speaker: true,
         autostart: true,
       };
-
-      if (isAlpine) {
-        options.bzimage = { url: VM_PATHS.alpineKernel };
-        options.initrd = { url: VM_PATHS.alpineInitrd };
-        options.cdrom = {
-          url: VM_PATHS.alpineIso,
-          async: true,
-          size: ALPINE_ISO_SIZE,
-        };
-        options.cmdline =
-          'console=ttyS0,115200 modules=loop,squashfs,sd-mod,usb-storage,sr_mod,ata_piix,virtio_net,9pnet_virtio,9p tsc=reliable mitigations=off quiet';
-      } else {
-        options.bzimage = { url: VM_PATHS.buildrootBzimage };
-        options.cmdline = 'console=ttyS0 tsc=reliable mitigations=off random.trust_cpu=on';
-      }
 
       if (relayUrl) {
         options.net_device = {
@@ -834,9 +820,8 @@ export class LinuxVmManager {
   }
 
   async restart(): Promise<void> {
-    const distro = this.state.distro;
     await this.stop();
-    await this.start(distro);
+    await this.start();
   }
 
   sendInput(data: string): void {
@@ -862,9 +847,9 @@ export class LinuxVmManager {
     this.setState({
       networkState: 'connecting',
       eth0Ip: null,
-      apkState: this.state.distro === 'alpine' ? 'updating' : 'idle',
+      apkState: 'updating',
     });
-    this.emulator.serial0_send(`${buildBringUpNetworkCommand(this.state.distro, ALPINE_VERSION)}\n`);
+    this.emulator.serial0_send(`${buildBringUpNetworkCommand(ALPINE_VERSION)}\n`);
   }
 
   mountBridge(): void {

@@ -12,16 +12,14 @@ import {
 
 describe('linuxCommands', () => {
   it('never emits invalid POSIX "&;" across init combinations', () => {
-    for (const distro of ['alpine', 'buildroot'] as const) {
-      for (const hasRelay of [true, false]) {
-        const cmd = buildLinuxInitCommand(distro, hasRelay);
-        expect(cmd).not.toContain('&;');
-      }
+    for (const hasRelay of [true, false]) {
+      const cmd = buildLinuxInitCommand(hasRelay);
+      expect(cmd).not.toContain('&;');
     }
   });
 
   it('configures Alpine repos, mounts 9P, links home, and runs background apk update', () => {
-    const cmd = buildLinuxInitCommand('alpine', true, 'v3.25');
+    const cmd = buildLinuxInitCommand(true, 'v3.25');
     expect(cmd).toContain('/etc/apk/repositories');
     expect(cmd).toContain('alpine/v3.25/main');
     expect(cmd).toContain('mount -t 9p');
@@ -32,22 +30,21 @@ describe('linuxCommands', () => {
     expect(cmd.endsWith('&')).toBe(true);
   });
 
-  it('keeps Buildroot init clean with no apk or background network job', () => {
-    const cmd = buildLinuxInitCommand('buildroot', true);
-    expect(cmd).not.toContain('apk');
+  it('omits background DHCP job when offline', () => {
+    const cmd = buildLinuxInitCommand(false);
     expect(cmd).not.toContain('&;');
     expect(cmd.endsWith('&')).toBe(false);
     expect(cmd).toContain('cd /mnt/home/user && ls');
   });
 
   it('builds valid network bring-up, enable, and disable commands', () => {
-    const up = buildBringUpNetworkCommand('alpine');
+    const up = buildBringUpNetworkCommand();
     expect(up).not.toContain('&;');
     expect(up).toContain('/etc/apk/repositories');
     expect(up).toContain('apk update');
     expect(up).toContain(APK_OK_MARKER);
 
-    const en = buildEnableNetworkCommand('alpine');
+    const en = buildEnableNetworkCommand();
     expect(en).not.toContain('&;');
     expect(en.endsWith('&')).toBe(true);
 

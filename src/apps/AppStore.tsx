@@ -198,13 +198,11 @@ export function AppStore({ vfsVersion }: { vfsVersion: number }) {
               <div>
                 <div className="strong">Alpine Linux 3.25 Package Installer</div>
                 <div className="muted small">
-                  {vm.distro !== 'alpine'
-                    ? 'Buildroot 6.8 is selected — clicking Install switches to Alpine 3.25 and queues apk add.'
-                    : vm.shellReady
-                      ? 'Alpine Linux VM is live. Packages install directly over the active network relay.'
-                      : vm.status === 'booting'
-                        ? 'Alpine Linux VM is still booting — installs are queued and run automatically when ready.'
-                        : 'Alpine Linux VM is stopped — clicking Install starts it and runs apk add automatically.'}
+                  {vm.shellReady
+                    ? 'Alpine Linux VM is live. Packages install directly over the active network relay.'
+                    : vm.status === 'booting'
+                      ? 'Alpine Linux VM is still booting — installs are queued and run automatically when ready.'
+                      : 'Alpine Linux VM is stopped — clicking Install starts it and runs apk add automatically.'}
                 </div>
               </div>
               <button

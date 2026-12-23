@@ -50,7 +50,7 @@ export function BootScreen({ logs, onSkip }: BootScreenProps) {
       ? Math.min(99, Math.round((elapsedMs / BOOT_HOLD_MS) * 100))
       : Math.min(100, Math.round((logs.length / 7) * 100));
 
-  const distroLabel = vm.distro === 'alpine' ? 'Alpine Linux 3.25' : 'Buildroot Linux 6.8';
+  const distroLabel = 'Alpine Linux 3.25';
 
   return (
     <div

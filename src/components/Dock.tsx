@@ -53,6 +53,8 @@ export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
 
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>, appId: AppId) => {
     if (e.button !== 0) return;
+    // On mobile/touch screens let horizontal dock scrolling work without triggering icon drag
+    if (e.pointerType === 'touch' || window.innerWidth < 768) return;
     const startX = e.clientX;
     const startY = e.clientY;
     const el = e.currentTarget;

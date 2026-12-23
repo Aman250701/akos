@@ -10,6 +10,7 @@ import { ControlCenter } from './components/ControlCenter';
 import { Desktop } from './components/Desktop';
 import { Dock } from './components/Dock';
 import { Launcher } from './components/Launcher';
+import { MobileFullscreenPrompt } from './components/MobileFullscreenPrompt';
 import { Notifications } from './components/Notifications';
 import { TopBar } from './components/TopBar';
 import { WindowFrame } from './components/WindowFrame';
@@ -266,6 +267,7 @@ export function App() {
           )}
 
           <Notifications items={state.notifications} />
+          <MobileFullscreenPrompt booted={state.booted} />
         </>
       )}
 
