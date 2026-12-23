@@ -752,7 +752,7 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
     <div
       ref={surfaceRef}
       tabIndex={0}
-      className={`desktop ${dragOver ? 'desktop--drop' : ''}`}
+      className={`desktop ${wallpaper.recommendedTheme === 'dark' ? 'desktop--dark-wp' : 'desktop--light-wp'} ${dragOver ? 'desktop--drop' : ''}`}
       style={{ background: wallpaper.background }}
       onKeyDown={handleDesktopKeyDown}
       onContextMenu={openDesktopMenu}

@@ -441,6 +441,17 @@
   overflow: hidden;
 }
 
+/* Keep icon labels legible regardless of theme × wallpaper pairing */
+.desktop--dark-wp .desktop-icon__label {
+  color: #f1f5f9;
+  text-shadow: 0 1px 4px rgba(0, 0, 0, 0.88);
+}
+
+.desktop--light-wp .desktop-icon__label {
+  color: #0f172a;
+  text-shadow: 0 1px 3px rgba(255, 255, 255, 0.92);
+}
+
 .desktop-file-tile {
   width: 48px;
   height: 48px;
