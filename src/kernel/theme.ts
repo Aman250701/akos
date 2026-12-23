@@ -156,6 +156,22 @@ export const DEFAULT_SETTINGS: OsSettings = {
   launcherShortcut: 'both',
 };
 
+export function mergeSettingsPatch(
+  current: OsSettings,
+  patch: Partial<OsSettings>,
+): OsSettings {
+  const next: OsSettings = { ...current, ...patch };
+  // Keep wallpaper matched when toggling theme without an explicit wallpaper choice
+  if (patch.theme && !patch.wallpaper) {
+    if (patch.theme === 'light') {
+      next.wallpaper = 'daylight';
+    } else if (patch.theme === 'dark' && current.wallpaper === 'daylight') {
+      next.wallpaper = 'aurora';
+    }
+  }
+  return next;
+}
+
 export function applyThemeToDocument(settings: OsSettings): void {
   const root = document.documentElement;
   const accent = ACCENTS[settings.accent] ?? ACCENTS.sky;

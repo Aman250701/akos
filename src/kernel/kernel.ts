@@ -5,7 +5,7 @@ import { LinuxVmManager } from './linuxVm';
 import { unmountLocalFolder } from './localMount';
 import { ProcessManager } from './processManager';
 import { clearAllRevisions } from './revisions';
-import { applyThemeToDocument, DEFAULT_SETTINGS } from './theme';
+import { applyThemeToDocument, DEFAULT_SETTINGS, mergeSettingsPatch } from './theme';
 import type {
   AppId,
   AppLaunchArgs,
@@ -646,7 +646,7 @@ export class AkosKernel {
   };
 
   updateSettings = async (patch: Partial<OsSettings>): Promise<void> => {
-    const next: OsSettings = { ...this.state.settings, ...patch };
+    const next: OsSettings = mergeSettingsPatch(this.state.settings, patch);
     applyThemeToDocument(next);
     this.setState({ settings: next });
     this.bus.emit('settings:change', { settings: next });

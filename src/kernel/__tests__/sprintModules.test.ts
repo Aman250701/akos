@@ -13,6 +13,7 @@ import {
 import { BUILTIN_PLUGINS } from '../pluginSdk';
 import { ProcessManager } from '../processManager';
 import { formatUptime } from '../systemInfo';
+import { DEFAULT_SETTINGS, mergeSettingsPatch } from '../theme';
 import type { KernelEventMap } from '../types';
 
 describe('layout helpers', () => {
@@ -83,5 +84,19 @@ describe('systemInfo and plugin safety', () => {
     for (const plugin of BUILTIN_PLUGINS) {
       expect(plugin.html).not.toMatch(/\.innerHTML\s*=/);
     }
+  });
+
+  it('switches wallpaper to daylight on light theme and back to aurora on dark', () => {
+    const toLight = mergeSettingsPatch(DEFAULT_SETTINGS, { theme: 'light' });
+    expect(toLight.theme).toBe('light');
+    expect(toLight.wallpaper).toBe('daylight');
+
+    const backToDark = mergeSettingsPatch(toLight, { theme: 'dark' });
+    expect(backToDark.theme).toBe('dark');
+    expect(backToDark.wallpaper).toBe('aurora');
+
+    // Explicit wallpaper choice is always preserved
+    const explicit = mergeSettingsPatch(DEFAULT_SETTINGS, { theme: 'light', wallpaper: 'ocean' });
+    expect(explicit.wallpaper).toBe('ocean');
   });
 });
