@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator } from './apps/Calculator';
 import { Explorer } from './apps/Explorer';
 import { Settings } from './apps/Settings';
@@ -104,8 +104,29 @@ export function App() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherWins, setSwitcherWins] = useState<WindowState[]>([]);
   const [switcherIdx, setSwitcherIdx] = useState(0);
+  const switcherRef = useRef({ open: false, wins: [] as WindowState[], idx: 0 });
+  switcherRef.current = { open: switcherOpen, wins: switcherWins, idx: switcherIdx };
+
+  // Track virtual keyboard inset on iPad/mobile via visualViewport
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const syncInset = () => {
+      const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+      document.documentElement.style.setProperty('--kb-inset', `${inset}px`);
+    };
+    syncInset();
+    vv.addEventListener('resize', syncInset);
+    vv.addEventListener('scroll', syncInset);
+    return () => {
+      vv.removeEventListener('resize', syncInset);
+      vv.removeEventListener('scroll', syncInset);
+      document.documentElement.style.removeProperty('--kb-inset');
+    };
+  }, []);
 
   useEffect(() => {
+    if (!state.booted) return;
     const isEditableOrTerminal = (target: EventTarget | null): boolean => {
       if (!(target instanceof HTMLElement)) return false;
       const tag = target.tagName;
@@ -116,8 +137,8 @@ export function App() {
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
-      if (!state.booted) return;
       const cur = kernel.getSnapshot();
+      const sw = switcherRef.current;
       const shortcutMode = cur.settings.launcherShortcut ?? 'both';
       const allowCtrlK = shortcutMode === 'both' || shortcutMode === 'ctrl+k';
       const allowAltSpace = shortcutMode === 'both' || shortcutMode === 'alt+space';
@@ -140,7 +161,7 @@ export function App() {
         e.preventDefault();
         const wsWins = cur.windows.filter((w) => w.workspace === cur.activeWorkspace);
         if (wsWins.length === 0) return;
-        if (!switcherOpen) {
+        if (!sw.open) {
           const ordered = [...wsWins].sort((a, b) => b.zIndex - a.zIndex);
           const startIdx = ordered.length > 1 ? (e.shiftKey ? ordered.length - 1 : 1) : 0;
           setSwitcherWins(ordered);
@@ -149,11 +170,11 @@ export function App() {
         } else {
           setSwitcherIdx((i) =>
             e.shiftKey
-              ? (i - 1 + switcherWins.length) % switcherWins.length
-              : (i + 1) % switcherWins.length,
+              ? (i - 1 + sw.wins.length) % sw.wins.length
+              : (i + 1) % sw.wins.length,
           );
         }
-      } else if (e.key === 'Escape' && switcherOpen) {
+      } else if (e.key === 'Escape' && sw.open) {
         e.preventDefault();
         setSwitcherOpen(false);
       } else if (
@@ -176,8 +197,9 @@ export function App() {
       }
     };
     const onKeyUp = (e: KeyboardEvent) => {
-      if (e.key === 'Alt' && switcherOpen) {
-        const chosen = switcherWins[switcherIdx];
+      const sw = switcherRef.current;
+      if (e.key === 'Alt' && sw.open) {
+        const chosen = sw.wins[sw.idx];
         setSwitcherOpen(false);
         if (chosen) kernel.focusWindow(chosen.id);
       }
@@ -188,7 +210,7 @@ export function App() {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
     };
-  }, [state.booted, switcherOpen, switcherWins, switcherIdx]);
+  }, [state.booted]);
 
   const visibleWindows = state.windows.filter((w) => w.workspace === state.activeWorkspace);
   const occupiedWorkspaces = useMemo(

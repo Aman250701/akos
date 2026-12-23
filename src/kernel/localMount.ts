@@ -1,3 +1,4 @@
+import { openIdbCached } from './idb';
 import type { VfsNode } from './types';
 import { downloadBlob, guessMimeType } from './vfs';
 
@@ -56,35 +57,12 @@ function emitChange(): void {
   for (const cb of listeners) cb();
 }
 
-let handleDbPromise: Promise<IDBDatabase> | null = null;
-
 function openHandleDb(): Promise<IDBDatabase> {
-  if (handleDbPromise) return handleDbPromise;
-  handleDbPromise = new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      handleDbPromise = null;
-      reject(new Error('IndexedDB unavailable'));
-      return;
+  return openIdbCached(HANDLE_DB_NAME, 1, (db) => {
+    if (!db.objectStoreNames.contains(HANDLE_STORE)) {
+      db.createObjectStore(HANDLE_STORE);
     }
-    const req = indexedDB.open(HANDLE_DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(HANDLE_STORE)) {
-        req.result.createObjectStore(HANDLE_STORE);
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onclose = () => {
-        handleDbPromise = null;
-      };
-      resolve(db);
-    };
-    req.onerror = () => {
-      handleDbPromise = null;
-      reject(req.error ?? new Error('Failed to open handle DB'));
-    };
   });
-  return handleDbPromise;
 }
 
 async function saveRootHandle(handle: LocalDirHandle | null): Promise<void> {

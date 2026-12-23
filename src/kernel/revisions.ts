@@ -1,3 +1,5 @@
+import { openIdbCached } from './idb';
+
 export interface FileRevision {
   id: string;
   filePath: string;
@@ -9,37 +11,14 @@ export interface FileRevision {
 const DB_NAME = 'akos_revisions_v1';
 const STORE_NAME = 'revisions';
 const MAX_PER_FILE = 15;
-let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
-  if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
-    if (typeof indexedDB === 'undefined') {
-      dbPromise = null;
-      reject(new Error('IndexedDB unavailable'));
-      return;
+  return openIdbCached(DB_NAME, 1, (db) => {
+    if (!db.objectStoreNames.contains(STORE_NAME)) {
+      const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
+      store.createIndex('by_path', 'filePath', { unique: false });
     }
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => {
-      const db = req.result;
-      if (!db.objectStoreNames.contains(STORE_NAME)) {
-        const store = db.createObjectStore(STORE_NAME, { keyPath: 'id' });
-        store.createIndex('by_path', 'filePath', { unique: false });
-      }
-    };
-    req.onsuccess = () => {
-      const db = req.result;
-      db.onclose = () => {
-        dbPromise = null;
-      };
-      resolve(db);
-    };
-    req.onerror = () => {
-      dbPromise = null;
-      reject(req.error ?? new Error('Failed to open revisions DB'));
-    };
   });
-  return dbPromise;
 }
 
 export async function listFileRevisions(filePath: string): Promise<FileRevision[]> {
