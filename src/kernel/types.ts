@@ -124,6 +124,7 @@ export interface OsSettings {
   autoBootLinux: boolean;
   restoreSession: boolean;
   desktopShortcuts?: AppId[];
+  pinnedApps?: AppId[];
 }
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';

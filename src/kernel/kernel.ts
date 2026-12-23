@@ -877,6 +877,25 @@ export class AkosKernel {
     this.notify('Shortcut removed', `Removed ${getAppManifest(appId).name} from Desktop.`, 'info');
   };
 
+  getPinnedDockApps = (): AppId[] => {
+    if (Array.isArray(this.state.settings.pinnedApps)) {
+      return this.state.settings.pinnedApps.filter((id) => Boolean(APP_MAP[id]));
+    }
+    return APP_MANIFESTS.filter((m) => m.pinnedToDock).map((m) => m.id);
+  };
+
+  toggleDockPin = async (appId: AppId): Promise<void> => {
+    const current = this.getPinnedDockApps();
+    const manifest = getAppManifest(appId);
+    if (current.includes(appId)) {
+      await this.updateSettings({ pinnedApps: current.filter((id) => id !== appId) });
+      this.notify('Unpinned from Dock', `${manifest.name} will only appear while running.`, 'info');
+    } else {
+      await this.updateSettings({ pinnedApps: [...current, appId] });
+      this.notify('Pinned to Dock', `${manifest.name} pinned to the Dock.`, 'success', appId);
+    }
+  };
+
   exportVfsBackup = (): void => {
     const snapshot = this.vfs.exportSnapshot();
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });

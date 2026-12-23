@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { LayoutGrid } from 'lucide-react';
 import { APP_MANIFESTS, getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
+import { isMobileViewport } from '../kernel/layout';
 import type { AppId, ContextMenuEntry, WindowState } from '../kernel/types';
 import { AppIcon } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
@@ -10,6 +11,7 @@ import { ContextMenu } from './ContextMenu';
 interface DockProps {
   windows: WindowState[];
   activeWindowId: string | null;
+  pinnedApps?: AppId[];
   onOpenLauncher: () => void;
 }
 
@@ -20,14 +22,23 @@ interface DockDragState {
   y: number;
 }
 
-export const Dock = memo(function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
+export const Dock = memo(function Dock({
+  windows,
+  activeWindowId,
+  pinnedApps,
+  onOpenLauncher,
+}: DockProps) {
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
     null,
   );
   const [dragGhost, setDragGhost] = useState<DockDragState | null>(null);
   const suppressClickRef = useRef<AppId | null>(null);
 
-  const pinnedIds = new Set<AppId>(APP_MANIFESTS.filter((m) => m.pinnedToDock).map((m) => m.id));
+  const pinnedIds = new Set<AppId>(
+    Array.isArray(pinnedApps)
+      ? pinnedApps
+      : APP_MANIFESTS.filter((m) => m.pinnedToDock).map((m) => m.id),
+  );
   const items = APP_MANIFESTS.filter(
     (m) => pinnedIds.has(m.id) || windows.some((w) => w.appId === m.id),
   );
@@ -54,7 +65,7 @@ export const Dock = memo(function Dock({ windows, activeWindowId, onOpenLauncher
   const handlePointerDown = (e: React.PointerEvent<HTMLButtonElement>, appId: AppId) => {
     if (e.button !== 0) return;
     // On mobile/touch screens let horizontal dock scrolling work without triggering icon drag
-    if (e.pointerType === 'touch' || window.innerWidth < 768) return;
+    if (e.pointerType === 'touch' || isMobileViewport()) return;
     const startX = e.clientX;
     const startY = e.clientY;
     const el = e.currentTarget;
@@ -73,7 +84,11 @@ export const Dock = memo(function Dock({ windows, activeWindowId, onOpenLauncher
     };
 
     const onUp = (ev: PointerEvent) => {
-      el.releasePointerCapture(e.pointerId);
+      try {
+        el.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
       el.removeEventListener('pointercancel', onUp);
@@ -105,6 +120,7 @@ export const Dock = memo(function Dock({ windows, activeWindowId, onOpenLauncher
     e.stopPropagation();
     const manifest = getAppManifest(appId);
     const hasShortcut = kernel.getDesktopShortcuts().includes(appId);
+    const isPinned = pinnedIds.has(appId);
     const appWins = windows.filter((w) => w.appId === appId);
     const entries: ContextMenuEntry[] = [
       {
@@ -112,10 +128,29 @@ export const Dock = memo(function Dock({ windows, activeWindowId, onOpenLauncher
         label: appWins.length > 0 ? `Open New ${manifest.shortName}` : `Open ${manifest.name}`,
         onSelect: () => kernel.openApp(appId),
       },
+      ...(appWins.length > 0
+        ? [
+            {
+              id: 'toggle-min',
+              label: appWins.some((w) => w.state !== 'minimized') ? 'Minimize Window' : 'Restore Window',
+              onSelect: () => {
+                const top = [...appWins].sort((a, b) => b.zIndex - a.zIndex)[0];
+                if (!top) return;
+                if (top.state === 'minimized') kernel.focusWindow(top.id);
+                else kernel.minimizeWindow(top.id);
+              },
+            },
+          ]
+        : []),
+      {
+        id: 'pin',
+        label: isPinned ? 'Unpin from Dock' : 'Pin to Dock',
+        dividerBefore: true,
+        onSelect: () => void kernel.toggleDockPin(appId),
+      },
       {
         id: 'shortcut',
         label: hasShortcut ? 'Remove Shortcut from Desktop' : 'Add Shortcut to Desktop',
-        dividerBefore: true,
         onSelect: () => {
           if (hasShortcut) void kernel.removeDesktopShortcut(appId);
           else void kernel.addDesktopShortcut(appId);
@@ -168,8 +203,9 @@ export const Dock = memo(function Dock({ windows, activeWindowId, onOpenLauncher
               onPointerDown={(e) => handlePointerDown(e, manifest.id)}
               onClick={() => handleClick(manifest.id)}
               onContextMenu={(e) => openDockMenu(e, manifest.id)}
-              title={`${manifest.name} (Right-click or drag to Desktop for shortcut)`}
-              aria-label={manifest.name}
+              title={`${manifest.name}${appWins.length > 0 ? ` (${appWins.length} running)` : ''} · Right-click for options`}
+              aria-label={`${manifest.name}${isRunning ? ' (running)' : ''}`}
+              aria-pressed={isActive}
             >
               <span className="dock__tile-wrap">
                 <AppIcon appId={manifest.id} size="md" />

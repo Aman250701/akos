@@ -256,6 +256,7 @@ export function App() {
           <Dock
             windows={state.windows}
             activeWindowId={state.activeWindowId}
+            pinnedApps={state.settings.pinnedApps}
             onOpenLauncher={openLauncher}
           />
 
