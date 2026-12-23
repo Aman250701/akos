@@ -18,15 +18,13 @@ describe('linuxCommands', () => {
     }
   });
 
-  it('configures Alpine repos, mounts 9P, links home, and runs background apk update', () => {
+  it('configures Alpine repos, mounts 9P, links home, and skips heavy auto apk update on boot', () => {
     const cmd = buildLinuxInitCommand(true, 'v3.25');
     expect(cmd).toContain('/etc/apk/repositories');
     expect(cmd).toContain('alpine/v3.25/main');
     expect(cmd).toContain('mount -t 9p');
     expect(cmd).toContain('ln -s "/mnt/home/user/$d"');
-    expect(cmd).toContain('apk update');
-    expect(cmd).toContain(APK_OK_MARKER);
-    expect(cmd).toContain(APK_ERR_MARKER);
+    expect(cmd).not.toContain('apk update');
     expect(cmd.endsWith('&')).toBe(true);
   });
 
@@ -43,6 +41,7 @@ describe('linuxCommands', () => {
     expect(up).toContain('/etc/apk/repositories');
     expect(up).toContain('apk update');
     expect(up).toContain(APK_OK_MARKER);
+    expect(up).toContain(APK_ERR_MARKER);
 
     const en = buildEnableNetworkCommand();
     expect(en).not.toContain('&;');

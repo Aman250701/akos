@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -268,7 +268,7 @@ interface TreeNodeProps {
   onTrashNode: (path: string) => void;
 }
 
-function EditorTreeBranch({
+const EditorTreeBranch = memo(function EditorTreeBranch({
   dirPath,
   depth,
   expanded,
@@ -404,7 +404,7 @@ function EditorTreeBranch({
       })}
     </>
   );
-}
+});
 
 export function Editor({ win, vfsVersion }: EditorProps) {
   const initState = useMemo(() => loadInitialEditorTabs(win.launchArgs?.filePath ?? null), []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -584,7 +584,16 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     return () => window.clearTimeout(timer);
   }, [autosave, activeTab]);
 
-  const toggleDir = (path: string) => {
+  const renamingPathRef = useRef(renamingPath);
+  const renameDraftRef = useRef(renameDraft);
+  const selectedDirRef = useRef(selectedDir);
+  const activeIdRef = useRef(activeId);
+  renamingPathRef.current = renamingPath;
+  renameDraftRef.current = renameDraft;
+  selectedDirRef.current = selectedDir;
+  activeIdRef.current = activeId;
+
+  const toggleDir = useCallback((path: string) => {
     setSelectedDir(path);
     setExpandedDirs((prev) => {
       const next = new Set(prev);
@@ -592,7 +601,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       else next.add(path);
       return next;
     });
-  };
+  }, []);
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -616,10 +625,19 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     openInTab(dest);
   };
 
-  const commitTreeRename = async () => {
-    if (!renamingPath) return;
-    const oldPath = renamingPath;
-    const raw = renameDraft.trim().replace(/[\\/]/g, '-');
+  const startTreeRename = useCallback((path: string, currentName: string) => {
+    setRenamingPath(path);
+    setRenameDraft(currentName);
+  }, []);
+
+  const cancelTreeRename = useCallback(() => {
+    setRenamingPath(null);
+  }, []);
+
+  const commitTreeRename = useCallback(async () => {
+    const oldPath = renamingPathRef.current;
+    if (!oldPath) return;
+    const raw = renameDraftRef.current.trim().replace(/[\\/]/g, '-');
     setRenamingPath(null);
     if (!raw || raw === basename(oldPath)) return;
     const nextPath = joinPath(dirname(oldPath), raw);
@@ -636,14 +654,14 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           return t;
         }),
       );
-      if (selectedDir === oldPath) setSelectedDir(nextPath);
+      if (selectedDirRef.current === oldPath) setSelectedDir(nextPath);
       kernel.notify('Renamed', `${basename(oldPath)} → ${raw}`, 'success', 'editor');
     } catch (err) {
       kernel.notify('Rename failed', err instanceof Error ? err.message : String(err), 'error', 'editor');
     }
-  };
+  }, []);
 
-  const trashFromTree = async (targetPath: string) => {
+  const trashFromTree = useCallback(async (targetPath: string) => {
     try {
       const moved = await kernel.vfs.moveToTrash(targetPath);
       kernel.pushUndo({
@@ -661,7 +679,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           setActiveId(blank.id);
           return [blank];
         }
-        if (!remaining.some((t) => t.id === activeId)) {
+        if (!remaining.some((t) => t.id === activeIdRef.current)) {
           setActiveId(remaining[0].id);
         }
         return remaining;
@@ -670,7 +688,18 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     } catch (err) {
       kernel.notify('Delete failed', err instanceof Error ? err.message : String(err), 'error', 'editor');
     }
-  };
+  }, []);
+
+  const handleCommitTreeRename = useCallback(() => {
+    void commitTreeRename();
+  }, [commitTreeRename]);
+
+  const handleTrashFromTree = useCallback(
+    (path: string) => {
+      void trashFromTree(path);
+    },
+    [trashFromTree],
+  );
 
   const updateActiveTab = (patch: Partial<EditorTab>) => {
     if (!activeTab) return;
@@ -719,18 +748,19 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     kernel.notify('Saved', `Wrote ${norm}`, 'success', 'editor');
   };
 
-  const openInTab = (path: string) => {
-    const existing = tabs.find((t) => t.filePath === path);
-    if (existing) {
-      setActiveId(existing.id);
-      setShowOpen(false);
-      return;
-    }
-    const next = makeTab(path);
-    setTabs((prev) => [...prev, next]);
-    setActiveId(next.id);
+  const openInTab = useCallback((path: string) => {
+    setTabs((prev) => {
+      const existing = prev.find((t) => t.filePath === path);
+      if (existing) {
+        setActiveId(existing.id);
+        return prev;
+      }
+      const next = makeTab(path);
+      setActiveId(next.id);
+      return [...prev, next];
+    });
     setShowOpen(false);
-  };
+  }, []);
 
   const newTab = () => {
     const next = makeTab(null);
@@ -1095,14 +1125,11 @@ export function Editor({ win, vfsVersion }: EditorProps) {
                 vfsVersion={vfsVersion}
                 onToggleDir={toggleDir}
                 onOpenFile={openInTab}
-                onStartRename={(p, n) => {
-                  setRenamingPath(p);
-                  setRenameDraft(n);
-                }}
+                onStartRename={startTreeRename}
                 onRenameDraftChange={setRenameDraft}
-                onCommitRename={() => void commitTreeRename()}
-                onCancelRename={() => setRenamingPath(null)}
-                onTrashNode={(p) => void trashFromTree(p)}
+                onCommitRename={handleCommitTreeRename}
+                onCancelRename={cancelTreeRename}
+                onTrashNode={handleTrashFromTree}
               />
             </div>
           </aside>

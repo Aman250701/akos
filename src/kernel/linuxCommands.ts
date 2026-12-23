@@ -88,7 +88,7 @@ export function buildLinuxInitCommand(
 
   if (hasRelay) {
     cmds.push(
-      `(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet && (apk update >/dev/null 2>&1 && echo ${APK_OK_MARKER} || echo ${APK_ERR_MARKER})) &`,
+      '(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet) &',
     );
   }
 

@@ -547,7 +547,7 @@ export class LinuxVmManager {
         if (!this.emulator || this.state.status !== 'running') return;
         const hasRelay = Boolean(this.state.relayUrl);
         if (hasRelay) {
-          this.setState({ networkState: 'connecting', apkState: 'updating' });
+          this.setState({ networkState: 'connecting' });
         }
         const initCmd = buildLinuxInitCommand(hasRelay, ALPINE_VERSION);
         this.emulator.serial0_send(`${initCmd}\n`);
