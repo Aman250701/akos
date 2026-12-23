@@ -34,8 +34,10 @@ export function LinuxConsole() {
     void kernel.linux.checkAssets();
   }, []);
 
+  const active = vm.status === 'booting' || vm.status === 'running';
+
   useEffect(() => {
-    if (vm.status !== 'booting' && vm.status !== 'running') {
+    if (!active) {
       return;
     }
     const container = hostRef.current;
@@ -104,11 +106,10 @@ export function LinuxConsole() {
       termRef.current = null;
       fitRef.current = null;
     };
-  }, [vm.status, vm.distro]);
+  }, [active]);
 
   const sabOk = typeof SharedArrayBuffer !== 'undefined';
   const coiOk = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
-  const active = vm.status === 'booting' || vm.status === 'running';
   const distroReady = vm.assetsReady ? vm.assetsReady.alpine : null;
 
   return (
