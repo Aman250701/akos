@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
   ArrowLeft,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   ChevronRight,
   ClipboardPaste,
   Download,
@@ -85,6 +87,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [history, setHistory] = useState<string[]>([initialDir]);
   const [histIdx, setHistIdx] = useState(0);
   const [view, setView] = useState<'grid' | 'list'>('grid');
+  const [sortKey, setSortKey] = useState<'name' | 'size' | 'date'>('name');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [filter, setFilter] = useState('');
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [lastSelectedPath, setLastSelectedPath] = useState<string | null>(null);
@@ -155,21 +159,42 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   }, [cwd, inLocal, localMount, localTick]);
 
   const entries = useMemo<VfsNode[]>(() => {
+    let base: VfsNode[];
     if (inLocal) {
-      const q = filter.trim().toLowerCase();
-      return q ? localEntries.filter((item) => item.name.toLowerCase().includes(q)) : localEntries;
+      base = localEntries;
+    } else {
+      try {
+        base = kernel.vfs
+          .readdir(cwd)
+          .filter((item) => !(cwd === TRASH_DIR && item.name === '.manifest.json'));
+      } catch {
+        return [];
+      }
     }
-    try {
-      const list = kernel.vfs
-        .readdir(cwd)
-        .filter((item) => !(cwd === TRASH_DIR && item.name === '.manifest.json'));
-      const q = filter.trim().toLowerCase();
-      return q ? list.filter((item) => item.name.toLowerCase().includes(q)) : list;
-    } catch {
-      return [];
-    }
+    const q = filter.trim().toLowerCase();
+    const filtered = q ? base.filter((item) => item.name.toLowerCase().includes(q)) : base;
+    const mul = sortDir === 'asc' ? 1 : -1;
+    return [...filtered].sort((a, b) => {
+      if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
+      if (sortKey === 'size') {
+        return (a.size - b.size) * mul || a.name.localeCompare(b.name);
+      }
+      if (sortKey === 'date') {
+        return (a.updatedAt - b.updatedAt) * mul || a.name.localeCompare(b.name);
+      }
+      return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) * mul;
+    });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd, inLocal, localEntries, vfsVersion, filter]);
+  }, [cwd, inLocal, localEntries, vfsVersion, filter, sortKey, sortDir]);
+
+  const toggleSort = (nextKey: 'name' | 'size' | 'date') => {
+    if (sortKey === nextKey) {
+      setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setSortKey(nextKey);
+      setSortDir(nextKey === 'name' ? 'asc' : 'desc');
+    }
+  };
 
   const navigate = (nextPath: string) => {
     if (nextPath === cwd) return;
@@ -712,10 +737,10 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                 ) {
                   e.preventDefault();
                   e.stopPropagation();
-                  setDropTargetDir(item.path);
+                  setDropTargetDir((prev) => (prev === item.path ? prev : item.path));
                 }
               }}
-              onDragLeave={() => setDropTargetDir(null)}
+              onDragLeave={() => setDropTargetDir((prev) => (prev === item.path ? null : prev))}
               onDrop={(e) => void handleDropOnDir(e, item.path)}
             >
               <Icon size={15} />
@@ -970,11 +995,33 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             </>
           )}
           <div className="explorer__spacer" />
+          <div className="explorer__sort" role="group" aria-label="Sort items">
+            <ArrowUpDown size={12} className="muted" aria-hidden="true" />
+            <select
+              className="explorer__sort-select"
+              value={sortKey}
+              onChange={(e) => setSortKey(e.target.value as 'name' | 'size' | 'date')}
+              aria-label="Sort by"
+            >
+              <option value="name">Name</option>
+              <option value="size">Size</option>
+              <option value="date">Modified</option>
+            </select>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'))}
+              title={`Sort ${sortDir === 'asc' ? 'ascending' : 'descending'} — click to reverse`}
+              aria-label={`Reverse sort order (currently ${sortDir === 'asc' ? 'ascending' : 'descending'})`}
+            >
+              {sortDir === 'asc' ? <ArrowUp size={13} /> : <ArrowDown size={13} />}
+            </button>
+          </div>
           <div className="seg-toggle">
-            <button type="button" className={view === 'grid' ? 'active' : ''} onClick={() => setView('grid')} title="Grid view">
+            <button type="button" className={view === 'grid' ? 'active' : ''} onClick={() => setView('grid')} title="Grid view" aria-label="Grid view" aria-pressed={view === 'grid'}>
               <LayoutGrid size={14} />
             </button>
-            <button type="button" className={view === 'list' ? 'active' : ''} onClick={() => setView('list')} title="List view">
+            <button type="button" className={view === 'list' ? 'active' : ''} onClick={() => setView('list')} title="List view" aria-label="List view" aria-pressed={view === 'list'}>
               <List size={14} />
             </button>
           </div>
@@ -1029,10 +1076,10 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                       ) {
                         e.preventDefault();
                         e.stopPropagation();
-                        setDropTargetDir(node.path);
+                        setDropTargetDir((prev) => (prev === node.path ? prev : node.path));
                       }
                     }}
-                    onDragLeave={() => setDropTargetDir(null)}
+                    onDragLeave={() => setDropTargetDir((prev) => (prev === node.path ? null : prev))}
                     onDrop={(e) => {
                       if (node.type === 'directory') void handleDropOnDir(e, node.path);
                     }}
@@ -1068,10 +1115,25 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             <table className="data-table">
               <thead>
                 <tr>
-                  <th>Name</th>
+                  <th>
+                    <button type="button" className="sort-th" onClick={() => toggleSort('name')}>
+                      <span>Name</span>
+                      {sortKey === 'name' && (sortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+                    </button>
+                  </th>
                   <th>Type</th>
-                  <th>Size</th>
-                  <th>Modified</th>
+                  <th>
+                    <button type="button" className="sort-th" onClick={() => toggleSort('size')}>
+                      <span>Size</span>
+                      {sortKey === 'size' && (sortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+                    </button>
+                  </th>
+                  <th>
+                    <button type="button" className="sort-th" onClick={() => toggleSort('date')}>
+                      <span>Modified</span>
+                      {sortKey === 'date' && (sortDir === 'asc' ? <ArrowUp size={11} /> : <ArrowDown size={11} />)}
+                    </button>
+                  </th>
                 </tr>
               </thead>
               <tbody>
@@ -1093,10 +1155,10 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                         ) {
                           e.preventDefault();
                           e.stopPropagation();
-                          setDropTargetDir(node.path);
+                          setDropTargetDir((prev) => (prev === node.path ? prev : node.path));
                         }
                       }}
-                      onDragLeave={() => setDropTargetDir(null)}
+                      onDragLeave={() => setDropTargetDir((prev) => (prev === node.path ? null : prev))}
                       onDrop={(e) => {
                         if (node.type === 'directory') void handleDropOnDir(e, node.path);
                       }}

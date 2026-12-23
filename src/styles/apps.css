@@ -185,6 +185,44 @@
   text-align: right;
 }
 
+.sort-th {
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.sort-th:hover {
+  color: var(--text-primary);
+}
+
+.explorer__sort {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.explorer__sort-select {
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  outline: none;
+}
+
+.explorer__sort-select:focus {
+  border-color: var(--accent);
+}
+
 /* ── File Explorer ───────────────────────────────────────── */
 .explorer {
   display: flex;
