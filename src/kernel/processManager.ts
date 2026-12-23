@@ -23,8 +23,6 @@ export class ProcessManager {
         user: 'root',
         status: 'running',
         startedAt: now,
-        cpuPct: 0.4,
-        memoryMb: 12.4,
         system: true,
       },
       {
@@ -36,8 +34,6 @@ export class ProcessManager {
         user: 'root',
         status: 'running',
         startedAt: now,
-        cpuPct: 0.2,
-        memoryMb: 9.8,
         system: true,
       },
       {
@@ -49,8 +45,6 @@ export class ProcessManager {
         user: 'root',
         status: 'running',
         startedAt: now,
-        cpuPct: 1.1,
-        memoryMb: 24.6,
         system: true,
       },
       {
@@ -62,8 +56,6 @@ export class ProcessManager {
         user: 'root',
         status: 'sleeping',
         startedAt: now,
-        cpuPct: 0.1,
-        memoryMb: 4.2,
         system: true,
       },
     ];
@@ -90,8 +82,6 @@ export class ProcessManager {
       windowId: params.windowId,
       status: 'running',
       startedAt: Date.now(),
-      cpuPct: Number((1.2 + Math.random() * 2.2).toFixed(1)),
-      memoryMb: Number((18 + Math.random() * 26).toFixed(1)),
       system: false,
     };
     this.processes.set(pid, proc);
@@ -104,7 +94,7 @@ export class ProcessManager {
     name: string;
     command: string;
     user: string;
-    memoryMb: number;
+    allocatedRamMb?: number;
   }): ProcessInfo {
     const pid = this.nextPid++;
     const proc: ProcessInfo = {
@@ -116,8 +106,7 @@ export class ProcessManager {
       user: params.user,
       status: 'running',
       startedAt: Date.now(),
-      cpuPct: 1.4,
-      memoryMb: params.memoryMb,
+      allocatedRamMb: params.allocatedRamMb,
       system: false,
     };
     this.processes.set(pid, proc);
@@ -155,38 +144,17 @@ export class ProcessManager {
       .map((p) => ({ ...p }));
   }
 
-  tickTelemetry(activeWindowId: string | null): void {
-    for (const [pid, proc] of this.processes.entries()) {
-      const isFocused = proc.windowId && proc.windowId === activeWindowId;
-      const baseCpu = proc.system
-        ? proc.pid === 3
-          ? 0.9
-          : 0.2
-        : isFocused
-          ? 1.8
-          : proc.status === 'sleeping'
-            ? 0.1
-            : 0.5;
-      const jitter = (Math.random() - 0.45) * (isFocused ? 1.6 : 0.45);
-      const nextCpu = Math.max(0.1, Math.min(28, Number((baseCpu + jitter).toFixed(1))));
-      const memDelta = (Math.random() - 0.5) * 0.4;
-      const nextMem = Math.max(3.5, Number((proc.memoryMb + memDelta).toFixed(1)));
-      this.processes.set(pid, { ...proc, cpuPct: nextCpu, memoryMb: nextMem });
-    }
-    this.emit();
-  }
-
-  getTotals(): { count: number; totalCpu: number; totalMemoryMb: number } {
-    let totalCpu = 0;
-    let totalMemoryMb = 0;
+  getTotals(): { count: number; runningCount: number; allocatedVmRamMb: number } {
+    let runningCount = 0;
+    let allocatedVmRamMb = 0;
     for (const proc of this.processes.values()) {
-      totalCpu += proc.cpuPct;
-      totalMemoryMb += proc.memoryMb;
+      if (proc.status === 'running') runningCount += 1;
+      if (proc.allocatedRamMb) allocatedVmRamMb += proc.allocatedRamMb;
     }
     return {
       count: this.processes.size,
-      totalCpu: Number(totalCpu.toFixed(1)),
-      totalMemoryMb: Number(totalMemoryMb.toFixed(1)),
+      runningCount,
+      allocatedVmRamMb,
     };
   }
 

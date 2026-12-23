@@ -1,50 +1,70 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Activity, HardDrive, ListTree, Square } from 'lucide-react';
 import { useProcVersion } from '../kernel/hooks';
 import { kernel } from '../kernel/kernel';
+import { formatUptime, readBrowserHeapMemory, readStorageStats, type StorageStats } from '../kernel/systemInfo';
 import { formatBytes } from '../kernel/vfs';
 
 interface TaskManagerProps {
   vfsVersion: number;
 }
 
-function Sparkline({ data, max, color }: { data: number[]; max: number; color: string }) {
-  const width = 260;
-  const height = 64;
-  const pts = data.map((val, idx) => {
-    const x = (idx / Math.max(1, data.length - 1)) * width;
-    const y = height - Math.min(1, val / max) * (height - 8) - 4;
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  });
-  const area = `0,${height} ${pts.join(' ')} ${width},${height}`;
-  return (
-    <svg viewBox={`0 0 ${width} ${height}`} className="sparkline" preserveAspectRatio="none">
-      <polygon points={area} fill={color} fillOpacity="0.16" />
-      <polyline points={pts.join(' ')} fill="none" stroke={color} strokeWidth="2" />
-    </svg>
-  );
-}
-
 export function TaskManager({ vfsVersion }: TaskManagerProps) {
   const procVersion = useProcVersion();
-  const [tab, setTab] = useState<'processes' | 'performance' | 'mounts'>('processes');
-  const [cpuHist, setCpuHist] = useState<number[]>(() => Array(24).fill(3.2));
-  const [memHist, setMemHist] = useState<number[]>(() => Array(24).fill(52));
+  const [tab, setTab] = useState<'processes' | 'status' | 'mounts'>('processes');
+  const [, setTick] = useState(0);
+  const [online, setOnline] = useState(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true,
+  );
+  const [storage, setStorage] = useState<StorageStats>({
+    supported: false,
+    usage: null,
+    quota: null,
+    persisted: null,
+  });
+
+  const vm = useSyncExternalStore(
+    kernel.linux.subscribe,
+    kernel.linux.getSnapshot,
+    kernel.linux.getSnapshot,
+  );
+
+  useEffect(() => {
+    const id = window.setInterval(() => setTick((t) => t + 1), 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    const onOnline = () => setOnline(true);
+    const onOffline = () => setOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (tab !== 'status' && tab !== 'mounts') return;
+    let cancelled = false;
+    void readStorageStats().then((s) => {
+      if (!cancelled) setStorage(s);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tab, vfsVersion]);
+
+  void procVersion;
+  void vfsVersion;
 
   const procs = kernel.procs.list();
   const totals = kernel.procs.getTotals();
   const usage = kernel.vfs.getUsage();
   const mounts = kernel.vfs.getMounts();
-
-  useEffect(() => {
-    const t = kernel.procs.getTotals();
-    setCpuHist((prev) => [...prev.slice(1), t.totalCpu]);
-    setMemHist((prev) => [...prev.slice(1), t.totalMemoryMb]);
-  }, [procVersion]);
-
-  // Keep reference to vfsVersion to refresh mount usage smoothly
-  void vfsVersion;
-
+  const heap = readBrowserHeapMemory();
+  const heapPct = heap ? Math.min(100, Math.max(1, Math.round((heap.usedBytes / heap.limitBytes) * 100))) : 0;
   const pctStorage = Math.min(100, Math.max(1, Math.round((usage.totalBytes / usage.quotaBytes) * 100)));
 
   return (
@@ -60,11 +80,11 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
         </button>
         <button
           type="button"
-          className={`subtabs__btn ${tab === 'performance' ? 'active' : ''}`}
-          onClick={() => setTab('performance')}
+          className={`subtabs__btn ${tab === 'status' ? 'active' : ''}`}
+          onClick={() => setTab('status')}
         >
           <Activity size={14} />
-          <span>Performance</span>
+          <span>System Status</span>
         </button>
         <button
           type="button"
@@ -85,8 +105,8 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
                 <th>Name</th>
                 <th>User</th>
                 <th>Status</th>
-                <th>CPU</th>
-                <th>Memory</th>
+                <th>Type</th>
+                <th>Uptime</th>
                 <th />
               </tr>
             </thead>
@@ -106,11 +126,17 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
                       {p.status}
                     </span>
                   </td>
-                  <td className="mono">{p.cpuPct.toFixed(1)}%</td>
-                  <td className="mono">{p.memoryMb.toFixed(1)} MB</td>
+                  <td className="muted small">
+                    {p.system
+                      ? 'kernel'
+                      : p.appId === 'linux'
+                        ? `vm (${p.allocatedRamMb ?? 256} MB)`
+                        : 'window'}
+                  </td>
+                  <td className="mono muted">{formatUptime(p.startedAt)}</td>
                   <td className="cell-right">
                     {p.system ? (
-                      <span className="muted small">kernel</span>
+                      <span className="muted small">protected</span>
                     ) : (
                       <button
                         type="button"
@@ -130,31 +156,58 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
         </div>
       )}
 
-      {tab === 'performance' && (
+      {tab === 'status' && (
         <div className="tasks__pane tasks__perf">
           <div className="perf-card">
             <div className="perf-card__head">
-              <span className="perf-card__label">Kernel Scheduler Activity</span>
-              <span className="perf-card__val mono">{totals.totalCpu.toFixed(1)}%</span>
+              <span className="perf-card__label">Browser JS Heap</span>
+              <span className="mono small">
+                {heap ? `${formatBytes(heap.usedBytes)} / ${formatBytes(heap.limitBytes)}` : 'Unavailable'}
+              </span>
             </div>
-            <Sparkline data={cpuHist} max={Math.max(20, ...cpuHist) * 1.25} color="#38bdf8" />
+            {heap ? (
+              <div className="meter">
+                <div className="meter__fill" style={{ width: `${heapPct}%` }} />
+              </div>
+            ) : null}
             <div className="perf-card__meta">
-              Estimated load across {procs.length} active AKOS processes
-            </div>
-          </div>
-
-          <div className="perf-card">
-            <div className="perf-card__head">
-              <span className="perf-card__label">Process Footprint (est.)</span>
-              <span className="perf-card__val mono">{totals.totalMemoryMb.toFixed(1)} MB</span>
-            </div>
-            <Sparkline data={memHist} max={Math.max(128, ...memHist) * 1.3} color="#818cf8" />
-            <div className="perf-card__meta">
-              Browser cores reported: {navigator.hardwareConcurrency || 'N/A'}
+              {heap
+                ? `Live Chromium heap allocation (${formatBytes(heap.totalBytes)} reserved)`
+                : 'Your browser does not expose performance.memory; AKOS never displays simulated CPU/RAM numbers.'}
             </div>
           </div>
 
           <div className="info-grid">
+            <div className="info-tile">
+              <span className="info-tile__label">Session Uptime</span>
+              <span className="info-tile__val mono">{formatUptime(kernel.getSnapshot().bootTime)}</span>
+            </div>
+            <div className="info-tile">
+              <span className="info-tile__label">Processes</span>
+              <span className="info-tile__val">
+                {totals.runningCount} running / {totals.count} total
+              </span>
+            </div>
+            <div className="info-tile">
+              <span className="info-tile__label">Host Network</span>
+              <span className={`info-tile__val ${online ? 'text-ok' : 'text-warn'}`}>
+                {online ? 'Online' : 'Offline'}
+              </span>
+            </div>
+            <div className="info-tile">
+              <span className="info-tile__label">Alpine VM Network</span>
+              <span className="info-tile__val mono">
+                {!vm.networkEnabled
+                  ? 'Disabled'
+                  : vm.status !== 'running'
+                    ? `VM ${vm.status}`
+                    : vm.eth0Ip ?? vm.networkState}
+              </span>
+            </div>
+            <div className="info-tile">
+              <span className="info-tile__label">Logical CPU Cores</span>
+              <span className="info-tile__val mono">{navigator.hardwareConcurrency || 'Unknown'}</span>
+            </div>
             <div className="info-tile">
               <span className="info-tile__label">Isolation</span>
               <span className="info-tile__val">
@@ -170,16 +223,17 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
               </span>
             </div>
             <div className="info-tile">
-              <span className="info-tile__label">VFS Driver</span>
-              <span className="info-tile__val">{usage.driver}</span>
-            </div>
-            <div className="info-tile">
-              <span className="info-tile__label">VFS Entries</span>
-              <span className="info-tile__val">
-                {usage.fileCount} files · {usage.dirCount} dirs
+              <span className="info-tile__label">Browser Origin Storage</span>
+              <span className="info-tile__val mono">
+                {storage.usage !== null && storage.quota !== null
+                  ? `${formatBytes(storage.usage)} / ${formatBytes(storage.quota)}`
+                  : 'Unknown'}
               </span>
             </div>
           </div>
+          <p className="muted small">
+            Only real browser and kernel metrics are displayed. Per-app CPU percentages are not exposed by web browsers.
+          </p>
         </div>
       )}
 
@@ -197,6 +251,11 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
             </div>
             <div className="perf-card__meta">
               {usage.fileCount} files · {usage.dirCount} directories · {usage.driver}
+              {storage.persisted === true
+                ? ' · Persistent'
+                : storage.persisted === false
+                  ? ' · Best-effort'
+                  : ''}
             </div>
           </div>
 

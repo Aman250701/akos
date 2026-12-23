@@ -72,8 +72,7 @@ export interface ProcessInfo {
   windowId?: string;
   status: ProcessStatus;
   startedAt: number;
-  cpuPct: number;
-  memoryMb: number;
+  allocatedRamMb?: number;
   system: boolean;
 }
 

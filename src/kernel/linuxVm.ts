@@ -658,7 +658,7 @@ export class LinuxVmManager {
         name: 'v86-alpine',
         command: `v86 --alpine=3.25 --mem=${memMb}M${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`,
         user: 'root',
-        memoryMb: memMb,
+        allocatedRamMb: memMb,
       });
       this.setState({ pid: proc.pid });
 

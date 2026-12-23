@@ -551,13 +551,17 @@ async function executeSingleCommand(
 
       case 'ps': {
         const procs = ctx.procs.list();
-        const header = '  PID  USER     STAT   CPU%    MEM    COMMAND';
+        const header = '  PID  USER     STAT   TYPE    UPTIME   COMMAND';
         return [
           { kind: 'accent', text: header },
-          ...procs.map((p) => ({
-            kind: 'text' as const,
-            text: `${String(p.pid).padStart(5)}  ${p.user.padEnd(7)}  ${p.status.slice(0, 4).toUpperCase().padEnd(5)}  ${p.cpuPct.toFixed(1).padStart(4)}  ${p.memoryMb.toFixed(1).padStart(5)}M  ${p.command}`,
-          })),
+          ...procs.map((p) => {
+            const kind = p.system ? 'kernel' : p.appId === 'linux' ? 'vm' : 'app';
+            const up = formatDuration(Date.now() - p.startedAt);
+            return {
+              kind: 'text' as const,
+              text: `${String(p.pid).padStart(5)}  ${p.user.padEnd(7)}  ${p.status.slice(0, 4).toUpperCase().padEnd(5)}  ${kind.padEnd(6)}  ${up.padEnd(7)}  ${p.command}`,
+            };
+          }),
         ];
       }
 
@@ -668,7 +672,7 @@ async function executeSingleCommand(
           `Kernel:  web-x86_64 · IndexedDB VFS`,
           `Shell:   akos-sh 0.1.0`,
           `Uptime:  ${up}`,
-          `Procs:   ${totals.count} active (${totals.totalMemoryMb} MB est.)`,
+          `Procs:   ${totals.count} active (${totals.runningCount} running${totals.allocatedVmRamMb > 0 ? `, ${totals.allocatedVmRamMb} MB VM RAM` : ''})`,
           `Storage: ${formatBytes(usage.totalBytes)} (${usage.fileCount} files, ${usage.dirCount} dirs)`,
           `Theme:   ${settings.theme} / ${settings.accent}`,
           `COI:     ${typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated ? 'isolated (SharedArrayBuffer OK)' : 'not isolated'}`,

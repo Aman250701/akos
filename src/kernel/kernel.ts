@@ -83,7 +83,6 @@ export class AkosKernel {
   private procVersion = 0;
   private zCounter = 10;
   private winCounter = 1;
-  private telemetryTimer: number | null = null;
   private sessionSaveTimer: number | null = null;
   private toastTimers = new Map<string, number>();
   private bootStarted = false;
@@ -311,12 +310,6 @@ export class AkosKernel {
 
     if (loadedSettings.autoBootLinux) {
       void this.linux.start();
-    }
-
-    if (this.telemetryTimer === null) {
-      this.telemetryTimer = window.setInterval(() => {
-        this.procs.tickTelemetry(this.state.activeWindowId);
-      }, 2200);
     }
 
     this.pushBootLog('wm', 'Desktop compositor started — welcome to AKOS', 'ok');
@@ -1044,10 +1037,6 @@ export class AkosKernel {
   };
 
   dispose(): void {
-    if (this.telemetryTimer !== null) {
-      window.clearInterval(this.telemetryTimer);
-      this.telemetryTimer = null;
-    }
     if (this.sessionSaveTimer !== null) {
       window.clearTimeout(this.sessionSaveTimer);
       this.sessionSaveTimer = null;

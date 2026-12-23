@@ -126,13 +126,16 @@ export function ClockDropdown({ open, onClose, settings }: ClockDropdownProps) {
     year: 'numeric',
   });
 
-  const netStatusLabel = !vm.networkEnabled
-    ? 'Offline'
-    : vm.networkState === 'connected' && vm.eth0Ip
-      ? vm.eth0Ip
-      : vm.networkState === 'connecting'
-        ? 'Connecting…'
-        : 'Ready (VM off)';
+  const hostOnline = typeof navigator !== 'undefined' ? navigator.onLine : true;
+  const netStatusLabel = !hostOnline
+    ? 'Host offline'
+    : !vm.networkEnabled
+      ? 'VM net off'
+      : vm.networkState === 'connected' && vm.eth0Ip
+        ? vm.eth0Ip
+        : vm.networkState === 'connecting'
+          ? 'Connecting…'
+          : 'Ready (VM off)';
 
   return (
     <div
