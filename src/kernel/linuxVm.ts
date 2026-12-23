@@ -831,6 +831,7 @@ export class LinuxVmManager {
         return;
       }
 
+      let firstSyncErr: string | null = null;
       for (const node of nodes) {
         if (node.type === 'directory') {
           ensureGuestDir(emu, node.path);
@@ -841,15 +842,19 @@ export class LinuxVmManager {
           const bytes = encodeVfsContentToBytes(node.content ?? '');
           try {
             await emu.create_file(node.path, bytes);
-          } catch {
-            // Skip if file creation fails
+          } catch (err) {
+            firstSyncErr = firstSyncErr ?? `Failed to sync ${node.path}: ${err instanceof Error ? err.message : String(err)}`;
           }
         }
       }
       const tree = collectGuestTree(fs9p, HOME_ROOT);
       this.knownGuestFiles = tree.files;
       this.knownGuestDirs = tree.dirs;
-      this.setState({ syncedFileCount: this.knownGuestFiles.size, lastSyncAt: Date.now() });
+      this.setState({
+        syncedFileCount: this.knownGuestFiles.size,
+        lastSyncAt: Date.now(),
+        syncError: firstSyncErr,
+      });
     } finally {
       this.ignoreGuestWrites = false;
     }

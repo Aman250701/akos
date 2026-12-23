@@ -721,42 +721,66 @@ export class AkosKernel {
     const clip = this.state.clipboard;
     if (!clip || clip.paths.length === 0) return 0;
     let count = 0;
+    let skipped = 0;
+    let lastError: string | null = null;
 
     for (const src of clip.paths) {
-      if (!this.vfs.exists(src)) continue;
+      if (!this.vfs.exists(src)) {
+        skipped += 1;
+        continue;
+      }
       const name = basename(src);
       let dest = joinPath(targetDir, name);
 
-      if (clip.mode === 'copy') {
-        if (this.vfs.exists(dest) || src === dest) {
-          let i = 1;
-          do {
-            dest = joinPath(targetDir, i === 1 ? `copy-${name}` : `copy-${i}-${name}`);
-            i += 1;
-          } while (this.vfs.exists(dest));
+      try {
+        if (clip.mode === 'copy') {
+          if (dest.startsWith(`${src}/`) && this.vfs.stat(src)?.type === 'directory') {
+            skipped += 1;
+            lastError = 'Cannot copy a folder into itself.';
+            continue;
+          }
+          if (this.vfs.exists(dest) || src === dest) {
+            let i = 1;
+            do {
+              dest = joinPath(targetDir, i === 1 ? `copy-${name}` : `copy-${i}-${name}`);
+              i += 1;
+            } while (this.vfs.exists(dest));
+          }
+          await this.vfs.copy(src, dest);
+          count += 1;
+        } else {
+          if (dirname(src) === targetDir || src === targetDir || dest.startsWith(`${src}/`)) {
+            skipped += 1;
+            if (src === targetDir || dest.startsWith(`${src}/`)) {
+              lastError = 'Cannot move a folder into itself.';
+            }
+            continue;
+          }
+          if (this.vfs.exists(dest)) {
+            dest = joinPath(targetDir, `moved-${Date.now().toString().slice(-4)}-${name}`);
+          }
+          await this.vfs.rename(src, dest);
+          this.pushUndo({ kind: 'rename', from: src, to: dest, label: name });
+          count += 1;
         }
-        await this.vfs.copy(src, dest);
-        count += 1;
-      } else {
-        if (dirname(src) === targetDir || dest.startsWith(`${src}/`)) continue;
-        if (this.vfs.exists(dest)) {
-          dest = joinPath(targetDir, `moved-${Date.now().toString().slice(-4)}-${name}`);
-        }
-        await this.vfs.rename(src, dest);
-        count += 1;
+      } catch (err) {
+        skipped += 1;
+        lastError = err instanceof Error ? err.message : String(err);
       }
     }
 
-    if (clip.mode === 'cut') {
+    if (clip.mode === 'cut' && count > 0) {
       this.setState({ clipboard: null });
     }
     if (count > 0) {
       this.notify(
         'Pasted',
-        `${clip.mode === 'copy' ? 'Copied' : 'Moved'} ${count} item${count === 1 ? '' : 's'} into ${targetDir}.`,
-        'success',
+        `${clip.mode === 'copy' ? 'Copied' : 'Moved'} ${count} item${count === 1 ? '' : 's'} into ${targetDir}.${skipped > 0 ? ` (${skipped} skipped)` : ''}`,
+        skipped > 0 ? 'warning' : 'success',
         'explorer',
       );
+    } else if (lastError) {
+      this.notify('Paste failed', lastError, 'error', 'explorer');
     }
     return count;
   };
@@ -815,20 +839,32 @@ export class AkosKernel {
       return 0;
     }
     let moved = 0;
+    let lastError: string | null = null;
     for (const src of paths) {
       if (!this.vfs.exists(src)) continue;
-      if (dirname(src) === targetDir || src === targetDir || targetDir.startsWith(`${src}/`)) continue;
+      if (dirname(src) === targetDir) continue;
+      if (src === targetDir || targetDir.startsWith(`${src}/`)) {
+        lastError = `Cannot move ${basename(src)} into itself.`;
+        continue;
+      }
       const dest = joinPath(targetDir, basename(src));
       try {
         const res = await this.vfs.rename(src, dest);
         this.pushUndo({ kind: 'rename', from: src, to: res.path, label: basename(src) });
         moved += 1;
-      } catch {
-        // Skip invalid moves
+      } catch (err) {
+        lastError = err instanceof Error ? err.message : String(err);
       }
     }
     if (moved > 0) {
-      this.notify('Moved', `Moved ${moved} item${moved === 1 ? '' : 's'} to ${targetDir}. Press Ctrl+Z to undo.`, 'success', 'explorer');
+      this.notify(
+        'Moved',
+        `Moved ${moved} item${moved === 1 ? '' : 's'} to ${targetDir}. Press Ctrl+Z to undo.`,
+        lastError ? 'warning' : 'success',
+        'explorer',
+      );
+    } else if (lastError) {
+      this.notify('Move failed', lastError, 'error', 'explorer');
     }
     return moved;
   };
