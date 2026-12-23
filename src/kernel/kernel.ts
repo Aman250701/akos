@@ -22,6 +22,7 @@ import { TRASH_DIR, VirtualFileSystem, basename, dirname, downloadBlob, joinPath
 
 const SETTINGS_PATH = '/etc/akos/settings.json';
 const SESSION_PATH = '/etc/akos/session.json';
+const RECENT_APPS_KEY = 'akos_recent_apps_v1';
 const BOOT_HOLD_MS = 18000;
 
 interface SavedWindowRecord {
@@ -356,6 +357,7 @@ export class AkosKernel {
 
   openApp = (appId: AppId, launchArgs?: AppLaunchArgs): WindowState => {
     const manifest = getAppManifest(appId);
+    this.recordRecentApp(appId);
 
     if (manifest.singleton) {
       const existing = this.state.windows.find((w) => w.appId === appId);
@@ -896,6 +898,42 @@ export class AkosKernel {
     }
   };
 
+  getFavoriteApps = (): AppId[] => {
+    if (Array.isArray(this.state.settings.favoriteApps)) {
+      return this.state.settings.favoriteApps.filter((id) => Boolean(APP_MAP[id]));
+    }
+    return [];
+  };
+
+  toggleFavoriteApp = async (appId: AppId): Promise<void> => {
+    const current = this.getFavoriteApps();
+    const next = current.includes(appId)
+      ? current.filter((id) => id !== appId)
+      : [appId, ...current];
+    await this.updateSettings({ favoriteApps: next });
+  };
+
+  getRecentApps = (): AppId[] => {
+    try {
+      const raw = window.localStorage.getItem(RECENT_APPS_KEY);
+      if (!raw) return [];
+      const parsed = JSON.parse(raw) as unknown;
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter((id): id is AppId => typeof id === 'string' && Boolean(APP_MAP[id as AppId])).slice(0, 6);
+    } catch {
+      return [];
+    }
+  };
+
+  private recordRecentApp(appId: AppId): void {
+    try {
+      const next = [appId, ...this.getRecentApps().filter((id) => id !== appId)].slice(0, 6);
+      window.localStorage.setItem(RECENT_APPS_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore storage restrictions
+    }
+  }
+
   exportVfsBackup = (): void => {
     const snapshot = this.vfs.exportSnapshot();
     const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
@@ -913,6 +951,7 @@ export class AkosKernel {
         'akos_editor_autosave',
         'akos_vm_relay_url',
         'akos_fs_prompt_shown',
+        RECENT_APPS_KEY,
       ]) {
         localStorage.removeItem(key);
       }

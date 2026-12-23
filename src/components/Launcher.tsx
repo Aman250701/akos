@@ -10,6 +10,7 @@ import {
   Search,
   Settings,
   Sparkles,
+  Star,
   SunMoon,
   Terminal,
   Trash2,
@@ -17,7 +18,7 @@ import {
 } from 'lucide-react';
 import { APP_MANIFESTS } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
-import type { AppId, VfsNode } from '../kernel/types';
+import type { AppCategory, AppId, VfsNode } from '../kernel/types';
 import { TRASH_DIR, joinPath } from '../kernel/vfs';
 import { AppIcon, FileTypeIcon } from './AppIcon';
 
@@ -25,7 +26,19 @@ interface LauncherProps {
   open: boolean;
   onClose: () => void;
   vfsVersion: number;
+  favoriteApps?: AppId[];
 }
+
+type CategoryFilter = 'all' | 'favorites' | 'recent' | AppCategory;
+const CATEGORY_TABS: CategoryFilter[] = [
+  'all',
+  'favorites',
+  'recent',
+  'system',
+  'productivity',
+  'utilities',
+  'creative',
+];
 
 type SearchResult =
   | { kind: 'app'; id: string; appId: AppId; title: string; subtitle: string }
@@ -46,14 +59,20 @@ function findContentSnippet(content: string, qLower: string): { lineNo: number; 
   return null;
 }
 
-export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
+export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherProps) {
   const [query, setQuery] = useState('');
+  const [category, setCategory] = useState<CategoryFilter>('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
+
+  const favSet = useMemo(() => new Set<AppId>(favoriteApps ?? []), [favoriteApps]);
+  const recentIds = useMemo(() => (open ? kernel.getRecentApps() : []), [open]);
 
   useEffect(() => {
     if (!open) return;
     setQuery('');
+    setCategory('all');
     setSelectedIndex(0);
     const id = window.setTimeout(() => inputRef.current?.focus(), 10);
     return () => window.clearTimeout(id);
@@ -203,14 +222,28 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
       return filteredActions;
     }
 
-    const apps: SearchResult[] = APP_MANIFESTS.filter(
-      (m) =>
+    const filteredApps = APP_MANIFESTS.filter((m) => {
+      const matchesQuery =
         !q ||
         m.name.toLowerCase().includes(q) ||
         m.shortName.toLowerCase().includes(q) ||
         m.description.toLowerCase().includes(q) ||
-        m.category.toLowerCase().includes(q),
-    ).map((m) => ({
+        m.category.toLowerCase().includes(q);
+      if (!matchesQuery) return false;
+      if (q) return true; // Global search overrides category filter
+      if (category === 'all') return true;
+      if (category === 'favorites') return favSet.has(m.id);
+      if (category === 'recent') return recentIds.includes(m.id);
+      return m.category === category;
+    });
+
+    if (!q && category === 'recent') {
+      filteredApps.sort((a, b) => recentIds.indexOf(a.id) - recentIds.indexOf(b.id));
+    } else if (!q && category === 'all') {
+      filteredApps.sort((a, b) => Number(favSet.has(b.id)) - Number(favSet.has(a.id)));
+    }
+
+    const apps: SearchResult[] = filteredApps.map((m) => ({
       kind: 'app',
       id: `app-${m.id}`,
       appId: m.id,
@@ -257,13 +290,22 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
       }
     }
 
-    return [...apps, ...files, ...(q ? filteredActions : filteredActions.slice(0, 4))];
+    return [
+      ...apps,
+      ...files,
+      ...(q ? filteredActions : category === 'all' ? filteredActions.slice(0, 4) : []),
+    ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, vfsVersion]);
+  }, [query, category, vfsVersion, favSet, recentIds]);
 
   useEffect(() => {
     setSelectedIndex(0);
-  }, [query]);
+  }, [query, category]);
+
+  useEffect(() => {
+    const el = listRef.current?.querySelector<HTMLElement>(`[data-idx="${selectedIndex}"]`);
+    el?.scrollIntoView({ block: 'nearest' });
+  }, [selectedIndex]);
 
   if (!open) return null;
 
@@ -334,35 +376,84 @@ export function Launcher({ open, onClose, vfsVersion }: LauncherProps) {
           <kbd className="launcher__esc">Esc</kbd>
         </div>
 
-        <div className="launcher__body">
-          {results.length === 0 ? (
-            <div className="launcher__empty">No matching apps, files, or commands for “{query}”.</div>
-          ) : (
-            results.map((item, idx) => (
+        {!query.trim().startsWith('>') && (
+          <div className="launcher__cats" role="tablist" aria-label="Application categories">
+            {CATEGORY_TABS.map((cat) => (
               <button
-                key={item.id}
+                key={cat}
                 type="button"
-                className={`launcher__item ${idx === selectedIndex ? 'launcher__item--selected' : ''}`}
-                onMouseEnter={() => setSelectedIndex(idx)}
-                onClick={() => execute(item)}
+                role="tab"
+                aria-selected={category === cat}
+                className={`launcher__cat ${category === cat ? 'active' : ''}`}
+                onClick={() => setCategory(cat)}
               >
-                <span className="launcher__item-icon">
-                  {item.kind === 'app' && <AppIcon appId={item.appId} size="sm" />}
-                  {item.kind === 'file' && <FileTypeIcon node={item.node} size={18} />}
-                  {item.kind === 'action' && (
-                    <span className="launcher__action-tile">{renderActionIcon(item.id)}</span>
-                  )}
-                </span>
-                <span className="launcher__item-text">
-                  <span className="launcher__item-title">{item.title}</span>
-                  <span className="launcher__item-sub">{item.subtitle}</span>
-                </span>
-                <span className="launcher__item-meta">
-                  {item.kind === 'app' ? 'App' : item.kind === 'file' ? item.badge ?? 'File' : 'Command'}
-                  {idx === selectedIndex && <CornerDownLeft size={12} />}
-                </span>
+                {cat === 'favorites' ? '★ Favorites' : cat}
               </button>
-            ))
+            ))}
+          </div>
+        )}
+
+        <div ref={listRef} className="launcher__body" role="listbox" aria-label="Search results">
+          {results.length === 0 ? (
+            <div className="launcher__empty">
+              {!query.trim() && category === 'favorites'
+                ? 'No favorite apps yet. Click the star next to any app to pin it here.'
+                : !query.trim() && category === 'recent'
+                  ? 'No recently launched apps yet.'
+                  : `No matching apps, files, or commands for “${query}”.`}
+            </div>
+          ) : (
+            results.map((item, idx) => {
+              const isSelected = idx === selectedIndex;
+              const isFav = item.kind === 'app' && favSet.has(item.appId);
+              return (
+                <div
+                  key={item.id}
+                  data-idx={idx}
+                  className={`launcher__row ${isSelected ? 'launcher__row--selected' : ''}`}
+                  onMouseEnter={() => setSelectedIndex(idx)}
+                >
+                  <button
+                    type="button"
+                    role="option"
+                    aria-selected={isSelected}
+                    className="launcher__item"
+                    onClick={() => execute(item)}
+                  >
+                    <span className="launcher__item-icon">
+                      {item.kind === 'app' && <AppIcon appId={item.appId} size="sm" />}
+                      {item.kind === 'file' && <FileTypeIcon node={item.node} size={18} />}
+                      {item.kind === 'action' && (
+                        <span className="launcher__action-tile">{renderActionIcon(item.id)}</span>
+                      )}
+                    </span>
+                    <span className="launcher__item-text">
+                      <span className="launcher__item-title">{item.title}</span>
+                      <span className="launcher__item-sub">{item.subtitle}</span>
+                    </span>
+                    <span className="launcher__item-meta">
+                      {item.kind === 'app' ? 'App' : item.kind === 'file' ? item.badge ?? 'File' : 'Command'}
+                      {isSelected && <CornerDownLeft size={12} />}
+                    </span>
+                  </button>
+                  {item.kind === 'app' && (
+                    <button
+                      type="button"
+                      className={`launcher__star ${isFav ? 'launcher__star--on' : ''}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void kernel.toggleFavoriteApp(item.appId);
+                      }}
+                      title={isFav ? 'Remove from favorites' : 'Pin to favorites'}
+                      aria-label={isFav ? `Unfavorite ${item.title}` : `Favorite ${item.title}`}
+                      aria-pressed={isFav}
+                    >
+                      <Star size={14} fill={isFav ? 'currentColor' : 'none'} />
+                    </button>
+                  )}
+                </div>
+              );
+            })
           )}
         </div>
 

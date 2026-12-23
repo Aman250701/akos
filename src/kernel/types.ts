@@ -125,6 +125,7 @@ export interface OsSettings {
   restoreSession: boolean;
   desktopShortcuts?: AppId[];
   pinnedApps?: AppId[];
+  favoriteApps?: AppId[];
 }
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';

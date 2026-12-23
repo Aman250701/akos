@@ -264,6 +264,7 @@ export function App() {
             open={launcherOpen}
             onClose={() => setLauncherOpen(false)}
             vfsVersion={state.vfsVersion}
+            favoriteApps={state.settings.favoriteApps}
           />
 
           {switcherOpen && (
