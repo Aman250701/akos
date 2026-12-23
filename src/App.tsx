@@ -17,6 +17,7 @@ import { WindowFrame } from './components/WindowFrame';
 import { WindowSwitcher } from './components/WindowSwitcher';
 import { useKernelBoot, useKernelState } from './kernel/hooks';
 import { kernel } from './kernel/kernel';
+import { getDockSafeBottom, getTopBarHeight } from './kernel/layout';
 import type { SnapZone, WindowState } from './kernel/types';
 
 // Lazy-load heavy modules (CodeMirror 6, media viewer, canvas studio, plugin SDK)
@@ -190,13 +191,15 @@ export function App() {
     setCalendarOpen((v) => !v);
   }, []);
 
+  const topH = getTopBarHeight();
+  const dockH = getDockSafeBottom();
   const snapStyle =
     snapZone === 'left'
-      ? { left: 8, top: 42, width: 'calc(50vw - 12px)', height: 'calc(100vh - 128px)' }
+      ? { left: 8, top: topH + 8, width: 'calc(50vw - 12px)', height: `calc(100dvh - ${topH + dockH + 16}px)` }
       : snapZone === 'right'
-        ? { left: 'calc(50vw + 4px)', top: 42, width: 'calc(50vw - 12px)', height: 'calc(100vh - 128px)' }
+        ? { left: 'calc(50vw + 4px)', top: topH + 8, width: 'calc(50vw - 12px)', height: `calc(100dvh - ${topH + dockH + 16}px)` }
         : snapZone === 'top'
-          ? { left: 6, top: 40, width: 'calc(100vw - 12px)', height: 'calc(100vh - 124px)' }
+          ? { left: 6, top: topH + 6, width: 'calc(100vw - 12px)', height: `calc(100dvh - ${topH + dockH + 12}px)` }
           : null;
 
   return (

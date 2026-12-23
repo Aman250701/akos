@@ -1,5 +1,6 @@
 import { APP_MANIFESTS, APP_MAP, getAppManifest, resolveAppForFile } from './appRegistry';
 import { TypedEventBus } from './eventBus';
+import { getDockSafeBottom, getTopBarHeight } from './layout';
 import { LinuxVmManager } from './linuxVm';
 import { unmountLocalFolder } from './localMount';
 import { ProcessManager } from './processManager';
@@ -21,8 +22,6 @@ import { TRASH_DIR, VirtualFileSystem, basename, dirname, downloadBlob, joinPath
 
 const SETTINGS_PATH = '/etc/akos/settings.json';
 const SESSION_PATH = '/etc/akos/session.json';
-const TOP_BAR_HEIGHT = 34;
-const DOCK_SAFE_HEIGHT = 78;
 const BOOT_HOLD_MS = 18000;
 
 interface SavedWindowRecord {
@@ -191,6 +190,8 @@ export class AkosKernel {
 
       const vw = window.innerWidth;
       const vh = window.innerHeight;
+      const topH = getTopBarHeight(vw);
+      const dockH = getDockSafeBottom(vw);
       const restored: WindowState[] = [];
       let nextActive: string | null = null;
 
@@ -200,10 +201,10 @@ export class AkosKernel {
         const width = Math.max(manifest.minSize.width, Math.min(vw, rec.width || manifest.defaultSize.width));
         const height = Math.max(
           manifest.minSize.height,
-          Math.min(vh - TOP_BAR_HEIGHT - DOCK_SAFE_HEIGHT, rec.height || manifest.defaultSize.height),
+          Math.min(vh - topH - dockH, rec.height || manifest.defaultSize.height),
         );
         const x = Math.max(-width + 120, Math.min(vw - 120, rec.x));
-        const y = Math.max(TOP_BAR_HEIGHT, Math.min(vh - DOCK_SAFE_HEIGHT - 40, rec.y));
+        const y = Math.max(topH, Math.min(vh - dockH - 40, rec.y));
         const windowId = `win-${this.winCounter++}`;
         const proc = this.procs.spawn({
           appId: rec.appId,
@@ -372,7 +373,9 @@ export class AkosKernel {
     }
 
     const vw = window.innerWidth;
-    const vh = Math.max(420, window.innerHeight - TOP_BAR_HEIGHT - DOCK_SAFE_HEIGHT);
+    const topH = getTopBarHeight(vw);
+    const dockH = getDockSafeBottom(vw);
+    const vh = Math.max(420, window.innerHeight - topH - dockH);
     const width = Math.min(manifest.defaultSize.width, Math.max(manifest.minSize.width, vw - 64));
     const height = Math.min(manifest.defaultSize.height, Math.max(manifest.minSize.height, vh - 32));
     const cascade = (this.state.windows.length % 7) * 28;
@@ -382,10 +385,10 @@ export class AkosKernel {
       Math.min(vw - width - 16, Math.round((vw - width) / 2 + 28 + cascade)),
     );
     const y = Math.max(
-      TOP_BAR_HEIGHT + 12,
+      topH + 12,
       Math.min(
-        window.innerHeight - DOCK_SAFE_HEIGHT - height - 8,
-        Math.round(TOP_BAR_HEIGHT + (vh - height) / 2 - 12 + cascade),
+        window.innerHeight - dockH - height - 8,
+        Math.round(topH + (vh - height) / 2 - 12 + cascade),
       ),
     );
 
@@ -600,13 +603,15 @@ export class AkosKernel {
       return;
     }
     const vw = window.innerWidth;
-    const vh = Math.max(400, window.innerHeight - TOP_BAR_HEIGHT - DOCK_SAFE_HEIGHT);
+    const topH = getTopBarHeight(vw);
+    const dockH = getDockSafeBottom(vw);
+    const vh = Math.max(400, window.innerHeight - topH - dockH);
     const pad = 8;
     const halfW = Math.floor((vw - pad * 3) / 2);
     const target: WindowBounds =
       zone === 'left'
-        ? { x: pad, y: TOP_BAR_HEIGHT + pad, width: halfW, height: vh - pad * 2 }
-        : { x: pad * 2 + halfW, y: TOP_BAR_HEIGHT + pad, width: halfW, height: vh - pad * 2 };
+        ? { x: pad, y: topH + pad, width: halfW, height: vh - pad * 2 }
+        : { x: pad * 2 + halfW, y: topH + pad, width: halfW, height: vh - pad * 2 };
     this.setState({
       activeWindowId: windowId,
       windows: this.state.windows.map((w) =>

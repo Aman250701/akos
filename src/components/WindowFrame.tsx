@@ -1,12 +1,10 @@
 import { memo, useRef, useState, type ReactNode } from 'react';
 import { Minus, Square, Copy, X } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
+import { getDockSafeBottom, getTopBarHeight, isMobileViewport } from '../kernel/layout';
 import type { SnapZone, WindowState } from '../kernel/types';
 import { AppIcon } from './AppIcon';
 import { WindowErrorBoundary } from './WindowErrorBoundary';
-
-const TOP_BAR_HEIGHT = 34;
-const DOCK_SAFE_BOTTOM = 78;
 
 interface WindowFrameProps {
   win: WindowState;
@@ -27,13 +25,15 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
   if (win.state === 'minimized') return null;
 
   const isMax = win.state === 'maximized';
+  const topH = getTopBarHeight();
+  const dockH = getDockSafeBottom();
 
   const style = isMax
     ? {
         left: 0,
-        top: TOP_BAR_HEIGHT,
+        top: topH,
         width: '100vw',
-        height: `calc(100vh - ${TOP_BAR_HEIGHT + DOCK_SAFE_BOTTOM}px)`,
+        height: `calc(100dvh - ${topH + dockH}px - env(safe-area-inset-bottom, 0px))`,
         zIndex: win.zIndex,
       }
     : {
@@ -45,7 +45,8 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
       };
 
   const detectSnapZone = (clientX: number, clientY: number): SnapZone => {
-    if (clientY <= TOP_BAR_HEIGHT + 8) return 'top';
+    if (isMobileViewport()) return null;
+    if (clientY <= topH + 8) return 'top';
     if (clientX <= 16) return 'left';
     if (clientX >= window.innerWidth - 16) return 'right';
     return null;
@@ -56,6 +57,8 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
     if ((e.target as HTMLElement).closest('button')) return;
 
     kernel.focusWindow(win.id);
+    // Mobile viewport renders single-window maximized shell — skip drag logic
+    if (isMobileViewport()) return;
     const startX = e.clientX;
     const startY = e.clientY;
     let baseX = win.x;
@@ -82,7 +85,7 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
       const dy = ev.clientY - startY;
-      if (!moved && Math.hypot(dx, dy) < 3) return;
+      if (!moved && Math.hypot(dx, dy) < 4) return;
       moved = true;
 
       if (isMax && !unmaximized) {
@@ -91,7 +94,7 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
         const restoreH = win.prevBounds?.height ?? win.height;
         widthForClamp = restoreW;
         baseX = Math.max(0, Math.min(window.innerWidth - restoreW, ev.clientX - restoreW / 2));
-        baseY = Math.max(TOP_BAR_HEIGHT, ev.clientY - 18);
+        baseY = Math.max(topH, ev.clientY - 18);
         kernel.updateWindowBounds(win.id, {
           x: baseX,
           y: baseY,
@@ -104,8 +107,8 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
         ? Math.max(-widthForClamp + 120, Math.min(window.innerWidth - 120, ev.clientX - widthForClamp / 2))
         : Math.max(-widthForClamp + 120, Math.min(window.innerWidth - 120, baseX + dx));
       const nextY = unmaximized
-        ? Math.max(TOP_BAR_HEIGHT, Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - 40, ev.clientY - 18))
-        : Math.max(TOP_BAR_HEIGHT, Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - 40, baseY + dy));
+        ? Math.max(topH, Math.min(window.innerHeight - dockH - 40, ev.clientY - 18))
+        : Math.max(topH, Math.min(window.innerHeight - dockH - 40, baseY + dy));
 
       latestBounds = { x: nextX, y: nextY };
       if (!rafId) rafId = window.requestAnimationFrame(applyPreview);
@@ -122,7 +125,11 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
-      handle.releasePointerCapture(e.pointerId);
+      try {
+        handle.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
       handle.removeEventListener('pointermove', onMove);
       handle.removeEventListener('pointerup', onUp);
       handle.removeEventListener('pointercancel', onUp);
@@ -148,9 +155,11 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
   };
 
   const handleResizeStart = (dir: ResizeDir, e: React.PointerEvent<HTMLDivElement>) => {
+    if (isMobileViewport()) return;
     e.preventDefault();
     e.stopPropagation();
     kernel.focusWindow(win.id);
+    setDragging(true);
 
     const startX = e.clientX;
     const startY = e.clientY;
@@ -180,17 +189,18 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
       if (dir.includes('s')) {
         height = Math.max(
           win.minHeight,
-          Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - y, startBounds.height + dy),
+          Math.min(window.innerHeight - dockH - y, startBounds.height + dy),
         );
       }
       if (dir.includes('w')) {
-        const nextW = Math.max(win.minWidth, startBounds.width - dx);
+        const maxWidth = startBounds.x + startBounds.width;
+        const nextW = Math.max(win.minWidth, Math.min(maxWidth, startBounds.width - dx));
         x = startBounds.x + (startBounds.width - nextW);
         width = nextW;
       }
       if (dir.includes('n')) {
         const maxTop = startBounds.y + startBounds.height - win.minHeight;
-        const nextY = Math.max(TOP_BAR_HEIGHT, Math.min(maxTop, startBounds.y + dy));
+        const nextY = Math.max(topH, Math.min(maxTop, startBounds.y + dy));
         height = startBounds.height + (startBounds.y - nextY);
         y = nextY;
       }
@@ -204,10 +214,15 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
         window.cancelAnimationFrame(rafId);
         rafId = 0;
       }
-      handle.releasePointerCapture(e.pointerId);
+      try {
+        handle.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
       handle.removeEventListener('pointermove', onMove);
       handle.removeEventListener('pointerup', onUp);
       handle.removeEventListener('pointercancel', onUp);
+      setDragging(false);
       kernel.updateWindowBounds(win.id, latestResize);
     };
 
@@ -229,7 +244,10 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
       <div
         className="window__titlebar"
         onPointerDown={handleTitlePointerDown}
-        onDoubleClick={() => kernel.toggleMaximizeWindow(win.id)}
+        onDoubleClick={(e) => {
+          if ((e.target as HTMLElement).closest('button')) return;
+          if (!isMobileViewport()) kernel.toggleMaximizeWindow(win.id);
+        }}
       >
         <div className="window__title-left">
           <AppIcon appId={win.appId} size="xs" />
