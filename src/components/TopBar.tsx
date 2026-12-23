@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { Activity, Bell, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
@@ -18,7 +18,7 @@ interface TopBarProps {
   onOpenLauncher: () => void;
 }
 
-export function TopBar({
+export const TopBar = memo(function TopBar({
   settings,
   activeWindow,
   activeWorkspace,
@@ -35,9 +35,22 @@ export function TopBar({
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
-    const id = window.setInterval(() => setNow(new Date()), 1000);
-    return () => window.clearInterval(id);
-  }, []);
+    if (settings.showClockSeconds) {
+      setNow(new Date());
+      const id = window.setInterval(() => setNow(new Date()), 1000);
+      return () => window.clearInterval(id);
+    }
+    let intervalId: number | null = null;
+    const msUntilNextMin = 60_000 - (Date.now() % 60_000) + 50;
+    const timeoutId = window.setTimeout(() => {
+      setNow(new Date());
+      intervalId = window.setInterval(() => setNow(new Date()), 60_000);
+    }, msUntilNextMin);
+    return () => {
+      window.clearTimeout(timeoutId);
+      if (intervalId !== null) window.clearInterval(intervalId);
+    };
+  }, [settings.showClockSeconds]);
 
   useEffect(() => {
     const onFs = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -180,4 +193,4 @@ export function TopBar({
       </div>
     </header>
   );
-}
+});

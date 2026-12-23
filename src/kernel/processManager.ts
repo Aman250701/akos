@@ -145,6 +145,10 @@ export class ProcessManager {
     return proc ? { ...proc } : null;
   }
 
+  size(): number {
+    return this.processes.size;
+  }
+
   list(): ProcessInfo[] {
     return [...this.processes.values()]
       .sort((a, b) => a.pid - b.pid)

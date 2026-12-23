@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { memo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { LayoutGrid } from 'lucide-react';
 import { APP_MANIFESTS, getAppManifest } from '../kernel/appRegistry';
@@ -20,7 +20,7 @@ interface DockDragState {
   y: number;
 }
 
-export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
+export const Dock = memo(function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
   const [menu, setMenu] = useState<{ x: number; y: number; entries: ContextMenuEntry[] } | null>(
     null,
   );
@@ -196,4 +196,4 @@ export function Dock({ windows, activeWindowId, onOpenLauncher }: DockProps) {
       )}
     </div>
   );
-}
+});

@@ -461,9 +461,14 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       : null;
   const theme = kernel.getSnapshot().settings.theme;
 
+  const pendingLocalSig = tabs
+    .filter((t) => t.loadingLocal && isLocalPath(t.filePath))
+    .map((t) => `${t.id}:${t.filePath}`)
+    .join('\0');
+
   useEffect(() => {
+    if (!pendingLocalSig) return;
     const pending = tabs.filter((t) => t.loadingLocal && isLocalPath(t.filePath));
-    if (pending.length === 0) return;
     let cancelled = false;
     for (const tab of pending) {
       void readLocalTextFile(tab.filePath!)
@@ -493,18 +498,18 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     return () => {
       cancelled = true;
     };
-  }, [tabs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingLocalSig]);
 
   useEffect(() => {
     kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${activeName} — Notes & Code`);
   }, [activeName, isDirty, win.id]);
 
-  // Persist open VFS tabs so refreshing restores your exact workspace
+  // Persist open VFS tab paths only when tab list or active path changes (never per keystroke)
+  const tabPathsSig = tabs.map((t) => (t.filePath && !isLocalPath(t.filePath) ? t.filePath : '')).join('\0');
   useEffect(() => {
     try {
-      const vfsPaths = tabs
-        .map((t) => t.filePath)
-        .filter((p): p is string => Boolean(p && !isLocalPath(p)));
+      const vfsPaths = tabPathsSig ? tabPathsSig.split('\0').filter(Boolean) : [];
       const payload: SavedEditorTabs = {
         paths: vfsPaths,
         activePath: activeTab?.filePath && !isLocalPath(activeTab.filePath) ? activeTab.filePath : null,
@@ -513,7 +518,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     } catch {
       // Ignore storage errors
     }
-  }, [tabs, activeTab?.filePath]);
+  }, [tabPathsSig, activeTab?.filePath]);
 
   // Reload revision list when History drawer opens or active file changes
   useEffect(() => {
@@ -673,6 +678,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   };
 
   const textFiles = useMemo(() => {
+    if (!showOpen) return [];
     return kernel.vfs
       .walk('/home/user')
       .filter(

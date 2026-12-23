@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { APP_MAP } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
@@ -70,7 +70,7 @@ function clampPos(x: number, y: number): IconPos {
   };
 }
 
-export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: DesktopProps) {
+export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: DesktopProps) {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [positions, setPositions] = useState<Record<string, IconPos>>({});
   const [draggingId, setDraggingId] = useState<string | null>(null);
@@ -932,4 +932,4 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       )}
     </div>
   );
-}
+});

@@ -52,6 +52,7 @@ export function Paint({ win }: { win: WindowState }) {
 
     fillBackground(ctx, canvas.width, canvas.height);
 
+    let cancelled = false;
     const initialPath = win.launchArgs?.filePath;
     if (initialPath) {
       try {
@@ -59,6 +60,7 @@ export function Paint({ win }: { win: WindowState }) {
         if (data.startsWith('data:image/')) {
           const img = new Image();
           img.onload = () => {
+            if (cancelled) return;
             fillBackground(ctx, canvas.width, canvas.height);
             const scale = Math.min(canvas.width / img.width, canvas.height / img.height, 1);
             const dw = img.width * scale;
@@ -73,6 +75,9 @@ export function Paint({ win }: { win: WindowState }) {
         // Leave blank canvas if file can't be read
       }
     }
+    return () => {
+      cancelled = true;
+    };
   }, [win.id, win.launchArgs?.filePath]);
 
   const getCoords = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -90,7 +95,8 @@ export function Paint({ win }: { win: WindowState }) {
     if (!canvas || !ctx) return;
     const data = ctx.getImageData(0, 0, canvas.width, canvas.height);
     undoStack.current.push(data);
-    if (undoStack.current.length > 20) undoStack.current.shift();
+    // Cap undo stack to 8 frames (~18 MB max per 960x600 canvas)
+    if (undoStack.current.length > 8) undoStack.current.shift();
   };
 
   const handleDown = (e: React.PointerEvent<HTMLCanvasElement>) => {

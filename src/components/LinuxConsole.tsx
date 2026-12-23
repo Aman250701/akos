@@ -76,8 +76,8 @@ export function LinuxConsole() {
       term.writeln(`\x1b[36m[AKOS]\x1b[0m Booting ${label} via v86 x86-to-WASM…`);
     }
 
-    const unsubSerial = kernel.linux.onSerialByte((byte) => {
-      term.write(new Uint8Array([byte]));
+    const unsubSerial = kernel.linux.onSerialData((chunk) => {
+      term.write(chunk);
     });
 
     const dataDispose = term.onData((data) => {

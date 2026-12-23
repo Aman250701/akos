@@ -360,11 +360,17 @@ export class VirtualFileSystem {
     });
   }
 
-  private async removeNodeFromDb(path: string): Promise<void> {
-    if (!this.db) return;
+  private async applyDbBatch(puts: VfsNode[], deletes: string[]): Promise<void> {
+    if (!this.db || (puts.length === 0 && deletes.length === 0)) return;
     await new Promise<void>((resolve, reject) => {
       const tx = this.db!.transaction(STORE_NAME, 'readwrite');
-      tx.objectStore(STORE_NAME).delete(path);
+      const store = tx.objectStore(STORE_NAME);
+      for (const path of deletes) {
+        store.delete(path);
+      }
+      for (const node of puts) {
+        store.put(node);
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
@@ -685,6 +691,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     const node = this.nodes.get(norm);
     if (!node) throw new Error(`No such file or directory: ${norm}`);
 
+    const deletedPaths: string[] = [];
     if (node.type === 'directory') {
       const prefix = `${norm}/`;
       const descendants = [...this.nodes.keys()].filter((k) => k.startsWith(prefix));
@@ -693,12 +700,13 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       }
       for (const d of descendants) {
         this.nodes.delete(d);
-        await this.removeNodeFromDb(d);
+        deletedPaths.push(d);
       }
     }
 
     this.nodes.delete(norm);
-    await this.removeNodeFromDb(norm);
+    deletedPaths.push(norm);
+    await this.applyDbBatch([], deletedPaths);
     this.bus.emit('vfs:change', { path: norm, op: 'delete' });
   }
 
@@ -737,10 +745,12 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       entriesToMove.push([src, node]);
     }
 
+    const puts: VfsNode[] = [];
+    const deletes: string[] = [];
     for (const [oldPath, oldNode] of entriesToMove) {
       const nextPath = oldPath === src ? dst : dst + oldPath.slice(src.length);
       this.nodes.delete(oldPath);
-      await this.removeNodeFromDb(oldPath);
+      deletes.push(oldPath);
       const moved: VfsNode = {
         ...oldNode,
         path: nextPath,
@@ -749,8 +759,9 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
         updatedAt: now,
       };
       this.nodes.set(nextPath, moved);
-      await this.persistNode(moved);
+      puts.push(moved);
     }
+    await this.applyDbBatch(puts, deletes);
 
     this.bus.emit('vfs:change', { path: dst, prevPath: src, op: 'rename' });
     return { ...this.nodes.get(dst)! };

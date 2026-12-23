@@ -66,7 +66,7 @@ export interface KernelState {
   clipboard: VfsClipboard | null;
   undoCount: number;
   vfsVersion: number;
-  procVersion: number;
+  processCount: number;
   bootTime: number;
 }
 
@@ -79,6 +79,8 @@ export class AkosKernel {
   readonly linux: LinuxVmManager;
 
   private subscribers = new Set<Subscriber>();
+  private procSubscribers = new Set<Subscriber>();
+  private procVersion = 0;
   private zCounter = 10;
   private winCounter = 1;
   private telemetryTimer: number | null = null;
@@ -98,7 +100,7 @@ export class AkosKernel {
     clipboard: null,
     undoCount: 0,
     vfsVersion: 0,
-    procVersion: 0,
+    processCount: 4,
     bootTime: Date.now(),
   };
 
@@ -106,13 +108,28 @@ export class AkosKernel {
     this.linux = new LinuxVmManager(this.vfs, this.procs, this.bus, (title, body, level) => {
       this.notify(title, body, level, 'terminal');
     });
+    this.state.processCount = this.procs.size();
     this.bus.on('vfs:change', () => {
       this.setState({ vfsVersion: this.state.vfsVersion + 1 });
     });
     this.bus.on('proc:change', () => {
-      this.setState({ procVersion: this.state.procVersion + 1 });
+      this.procVersion += 1;
+      for (const cb of this.procSubscribers) cb();
+      const nextCount = this.procs.size();
+      if (nextCount !== this.state.processCount) {
+        this.setState({ processCount: nextCount });
+      }
     });
   }
+
+  subscribeProc = (cb: Subscriber): (() => void) => {
+    this.procSubscribers.add(cb);
+    return () => {
+      this.procSubscribers.delete(cb);
+    };
+  };
+
+  getProcVersion = (): number => this.procVersion;
 
   subscribe = (cb: Subscriber): (() => void) => {
     this.subscribers.add(cb);

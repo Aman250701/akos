@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useState } from 'react';
 import { Calculator } from './apps/Calculator';
 import { Explorer } from './apps/Explorer';
 import { Settings } from './apps/Settings';
@@ -71,7 +71,7 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
     case 'calculator':
       return <Calculator />;
     case 'tasks':
-      return <TaskManager procVersion={state.procVersion} vfsVersion={state.vfsVersion} />;
+      return <TaskManager vfsVersion={state.vfsVersion} />;
     case 'store':
       return (
         <Suspense fallback={<AppFallback />}>
@@ -173,9 +173,22 @@ export function App() {
   }, [state.booted, switcherOpen, switcherWins, switcherIdx]);
 
   const visibleWindows = state.windows.filter((w) => w.workspace === state.activeWorkspace);
-  const occupiedWorkspaces = [...new Set(state.windows.map((w) => w.workspace))];
+  const occupiedWorkspaces = useMemo(
+    () => [...new Set(state.windows.map((w) => w.workspace))],
+    [state.windows],
+  );
   const activeWindow = visibleWindows.find((w) => w.id === state.activeWindowId) ?? null;
-  const procCount = kernel.procs.list().length;
+  const procCount = state.processCount;
+
+  const openLauncher = useCallback(() => setLauncherOpen(true), []);
+  const toggleControl = useCallback(() => {
+    setCalendarOpen(false);
+    setControlOpen((v) => !v);
+  }, []);
+  const toggleCalendar = useCallback(() => {
+    setControlOpen(false);
+    setCalendarOpen((v) => !v);
+  }, []);
 
   const snapStyle =
     snapZone === 'left'
@@ -192,7 +205,7 @@ export function App() {
         settings={state.settings}
         vfsVersion={state.vfsVersion}
         booted={state.booted}
-        onOpenLauncher={() => setLauncherOpen(true)}
+        onOpenLauncher={openLauncher}
       />
 
       {state.booted && (
@@ -206,15 +219,9 @@ export function App() {
             notificationCount={state.notificationHistory.length}
             controlOpen={controlOpen}
             calendarOpen={calendarOpen}
-            onToggleControl={() => {
-              setCalendarOpen(false);
-              setControlOpen((v) => !v);
-            }}
-            onToggleCalendar={() => {
-              setControlOpen(false);
-              setCalendarOpen((v) => !v);
-            }}
-            onOpenLauncher={() => setLauncherOpen(true)}
+            onToggleControl={toggleControl}
+            onToggleCalendar={toggleCalendar}
+            onOpenLauncher={openLauncher}
           />
 
           <ControlCenter
@@ -246,7 +253,7 @@ export function App() {
           <Dock
             windows={state.windows}
             activeWindowId={state.activeWindowId}
-            onOpenLauncher={() => setLauncherOpen(true)}
+            onOpenLauncher={openLauncher}
           />
 
           <Launcher

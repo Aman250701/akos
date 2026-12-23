@@ -56,9 +56,13 @@ function emitChange(): void {
   for (const cb of listeners) cb();
 }
 
+let handleDbPromise: Promise<IDBDatabase> | null = null;
+
 function openHandleDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (handleDbPromise) return handleDbPromise;
+  handleDbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      handleDbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -68,9 +72,19 @@ function openHandleDb(): Promise<IDBDatabase> {
         req.result.createObjectStore(HANDLE_STORE);
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open handle DB'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        handleDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      handleDbPromise = null;
+      reject(req.error ?? new Error('Failed to open handle DB'));
+    };
   });
+  return handleDbPromise;
 }
 
 async function saveRootHandle(handle: LocalDirHandle | null): Promise<void> {
@@ -84,7 +98,6 @@ async function saveRootHandle(handle: LocalDirHandle | null): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     // Ignore storage failures (private mode / unsupported structured clone)
   }
@@ -99,7 +112,6 @@ async function loadSavedRootHandle(): Promise<LocalDirHandle | null> {
       req.onsuccess = () => resolve((req.result as LocalDirHandle | undefined) ?? null);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     return handle;
   } catch {
     return null;

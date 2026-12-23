@@ -93,7 +93,7 @@ interface Fs9pLike {
 }
 
 type StateListener = () => void;
-type SerialListener = (byte: number) => void;
+type SerialListener = (chunk: Uint8Array) => void;
 
 const S_IFMT = 0o170000;
 const S_IFDIR = 0o040000;
@@ -258,7 +258,12 @@ export class LinuxVmManager {
   private emulator: V86 | null = null;
   private stateListeners = new Set<StateListener>();
   private serialListeners = new Set<SerialListener>();
-  private byteBuffer: number[] = [];
+  private ringBuf = new Uint8Array(MAX_SCROLLBACK_BYTES);
+  private ringHead = 0;
+  private ringLen = 0;
+  private serialBatch: number[] = [];
+  private serialFlushTimer: number | null = null;
+  private serialFlushRaf: number | null = null;
   private vfs: VirtualFileSystem;
   private procs: ProcessManager;
   private bus: TypedEventBus<KernelEventMap>;
@@ -319,7 +324,7 @@ export class LinuxVmManager {
     return () => this.stateListeners.delete(listener);
   };
 
-  onSerialByte = (listener: SerialListener): (() => void) => {
+  onSerialData = (listener: SerialListener): (() => void) => {
     this.serialListeners.add(listener);
     return () => this.serialListeners.delete(listener);
   };
@@ -327,7 +332,30 @@ export class LinuxVmManager {
   getSnapshot = (): LinuxVmSnapshot => this.state;
 
   getBufferedBytes(): Uint8Array {
-    return new Uint8Array(this.byteBuffer);
+    const out = new Uint8Array(this.ringLen);
+    if (this.ringLen === 0) return out;
+    if (this.ringLen < MAX_SCROLLBACK_BYTES) {
+      out.set(this.ringBuf.subarray(0, this.ringLen));
+      return out;
+    }
+    const tailLen = MAX_SCROLLBACK_BYTES - this.ringHead;
+    out.set(this.ringBuf.subarray(this.ringHead), 0);
+    out.set(this.ringBuf.subarray(0, this.ringHead), tailLen);
+    return out;
+  }
+
+  private resetSerialBuffers(): void {
+    this.ringHead = 0;
+    this.ringLen = 0;
+    this.serialBatch.length = 0;
+    if (this.serialFlushRaf !== null && typeof cancelAnimationFrame !== 'undefined') {
+      cancelAnimationFrame(this.serialFlushRaf);
+      this.serialFlushRaf = null;
+    }
+    if (this.serialFlushTimer !== null) {
+      window.clearTimeout(this.serialFlushTimer);
+      this.serialFlushTimer = null;
+    }
   }
 
   setRelayUrl(relayUrl: string): void {
@@ -447,20 +475,51 @@ export class LinuxVmManager {
   }
 
   private appendByte(byte: number): void {
-    this.byteBuffer.push(byte);
-    if (this.byteBuffer.length > MAX_SCROLLBACK_BYTES) {
-      this.byteBuffer.splice(0, this.byteBuffer.length - MAX_SCROLLBACK_BYTES);
+    // Fixed-size Uint8Array ring buffer (zero boxed JS doubles, zero O(n) splice)
+    this.ringBuf[this.ringHead] = byte & 0xff;
+    this.ringHead = (this.ringHead + 1) % MAX_SCROLLBACK_BYTES;
+    if (this.ringLen < MAX_SCROLLBACK_BYTES) this.ringLen += 1;
+
+    this.serialBatch.push(byte & 0xff);
+    if (this.serialFlushRaf === null && this.serialFlushTimer === null) {
+      if (typeof requestAnimationFrame !== 'undefined') {
+        this.serialFlushRaf = requestAnimationFrame(() => {
+          this.serialFlushRaf = null;
+          this.flushSerialBatch();
+        });
+      } else {
+        this.serialFlushTimer = window.setTimeout(() => {
+          this.serialFlushTimer = null;
+          this.flushSerialBatch();
+        }, 16);
+      }
     }
-    for (const cb of this.serialListeners) cb(byte);
+  }
+
+  private flushSerialBatch(): void {
+    if (this.serialBatch.length === 0) return;
+    const chunk = Uint8Array.from(this.serialBatch);
+    this.serialBatch.length = 0;
+    for (const cb of this.serialListeners) cb(chunk);
 
     if (this.state.status !== 'running') return;
 
-    this.serialTail = (this.serialTail + String.fromCharCode(byte)).slice(-280);
+    // Decode chunk once per batch instead of stripping ANSI on every individual byte
+    let decoded = '';
+    for (let i = 0; i < chunk.length; i++) {
+      decoded += String.fromCharCode(chunk[i]);
+    }
+    this.serialTail = (this.serialTail + decoded).slice(-400);
     const clean = stripAnsi(this.serialTail);
 
     // Track eth0 IPv4 lease and apk index state live from serial output
     const ipMatch = /inet\s+(\d{1,3}(?:\.\d{1,3}){3})\//.exec(clean);
-    if (ipMatch && ipMatch[1] !== '127.0.0.1' && ipMatch[1] !== this.state.eth0Ip) {
+    if (
+      this.state.networkEnabled &&
+      ipMatch &&
+      ipMatch[1] !== '127.0.0.1' &&
+      ipMatch[1] !== this.state.eth0Ip
+    ) {
       this.setState({ eth0Ip: ipMatch[1], networkState: 'connected' });
     }
     if (
@@ -497,8 +556,9 @@ export class LinuxVmManager {
           const queued = [...this.pendingCommands];
           this.pendingCommands = [];
           window.setTimeout(() => {
+            if (!this.emulator || this.state.status !== 'running') return;
             for (const c of queued) {
-              this.emulator?.serial0_send(`${c}\n`);
+              this.emulator.serial0_send(`${c}\n`);
             }
           }, 500);
         }
@@ -550,7 +610,7 @@ export class LinuxVmManager {
     const relayUrl = this.state.relayUrl.trim();
     const memMb = 256;
 
-    this.byteBuffer = [];
+    this.resetSerialBuffers();
     this.knownGuestFiles.clear();
     this.knownGuestDirs.clear();
     this.autoLoginSent = false;
@@ -795,6 +855,7 @@ export class LinuxVmManager {
 
   async stop(): Promise<void> {
     this.disableLiveSync();
+    this.resetSerialBuffers();
     const emu = this.emulator;
     this.emulator = null;
     if (emu) {

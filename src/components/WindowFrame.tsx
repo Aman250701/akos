@@ -1,4 +1,4 @@
-import { useRef, useState, type ReactNode } from 'react';
+import { memo, useRef, useState, type ReactNode } from 'react';
 import { Minus, Square, Copy, X } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import type { SnapZone, WindowState } from '../kernel/types';
@@ -19,9 +19,10 @@ type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 const RESIZE_DIRS: ResizeDir[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 
-export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFrameProps) {
+export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFrameProps) {
   const [dragging, setDragging] = useState(false);
   const frameRef = useRef<HTMLDivElement>(null);
+  const lastSnapRef = useRef<SnapZone>(null);
 
   if (win.state === 'minimized') return null;
 
@@ -66,6 +67,17 @@ export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFr
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
     setDragging(true);
+    let latestBounds: Partial<WindowState> | null = null;
+    let rafId = 0;
+
+    const applyPreview = () => {
+      rafId = 0;
+      if (!latestBounds || !frameRef.current) return;
+      if (latestBounds.x !== undefined) frameRef.current.style.left = `${latestBounds.x}px`;
+      if (latestBounds.y !== undefined) frameRef.current.style.top = `${latestBounds.y}px`;
+      if (latestBounds.width !== undefined) frameRef.current.style.width = `${latestBounds.width}px`;
+      if (latestBounds.height !== undefined) frameRef.current.style.height = `${latestBounds.height}px`;
+    };
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
@@ -95,11 +107,21 @@ export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFr
         ? Math.max(TOP_BAR_HEIGHT, Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - 40, ev.clientY - 18))
         : Math.max(TOP_BAR_HEIGHT, Math.min(window.innerHeight - DOCK_SAFE_BOTTOM - 40, baseY + dy));
 
-      kernel.updateWindowBounds(win.id, { x: nextX, y: nextY });
-      onSnapPreview(detectSnapZone(ev.clientX, ev.clientY));
+      latestBounds = { x: nextX, y: nextY };
+      if (!rafId) rafId = window.requestAnimationFrame(applyPreview);
+
+      const zone = detectSnapZone(ev.clientX, ev.clientY);
+      if (zone !== lastSnapRef.current) {
+        lastSnapRef.current = zone;
+        onSnapPreview(zone);
+      }
     };
 
     const onUp = (ev: PointerEvent) => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       handle.releasePointerCapture(e.pointerId);
       handle.removeEventListener('pointermove', onMove);
       handle.removeEventListener('pointerup', onUp);
@@ -108,9 +130,16 @@ export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFr
 
       if (moved) {
         const zone = detectSnapZone(ev.clientX, ev.clientY);
-        if (zone) kernel.snapWindow(win.id, zone);
+        if (zone) {
+          kernel.snapWindow(win.id, zone);
+        } else if (latestBounds) {
+          kernel.updateWindowBounds(win.id, { x: latestBounds.x, y: latestBounds.y });
+        }
       }
-      onSnapPreview(null);
+      if (lastSnapRef.current !== null) {
+        lastSnapRef.current = null;
+        onSnapPreview(null);
+      }
     };
 
     handle.addEventListener('pointermove', onMove);
@@ -128,6 +157,17 @@ export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFr
     const startBounds = { x: win.x, y: win.y, width: win.width, height: win.height };
     const handle = e.currentTarget;
     handle.setPointerCapture(e.pointerId);
+    let latestResize = startBounds;
+    let rafId = 0;
+
+    const applyResize = () => {
+      rafId = 0;
+      if (!frameRef.current) return;
+      frameRef.current.style.left = `${latestResize.x}px`;
+      frameRef.current.style.top = `${latestResize.y}px`;
+      frameRef.current.style.width = `${latestResize.width}px`;
+      frameRef.current.style.height = `${latestResize.height}px`;
+    };
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
@@ -155,14 +195,20 @@ export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFr
         y = nextY;
       }
 
-      kernel.updateWindowBounds(win.id, { x, y, width, height });
+      latestResize = { x, y, width, height };
+      if (!rafId) rafId = window.requestAnimationFrame(applyResize);
     };
 
     const onUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       handle.releasePointerCapture(e.pointerId);
       handle.removeEventListener('pointermove', onMove);
       handle.removeEventListener('pointerup', onUp);
       handle.removeEventListener('pointercancel', onUp);
+      kernel.updateWindowBounds(win.id, latestResize);
     };
 
     handle.addEventListener('pointermove', onMove);
@@ -239,4 +285,4 @@ export function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFr
         ))}
     </section>
   );
-}
+});

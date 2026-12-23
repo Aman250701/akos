@@ -9,10 +9,13 @@ export interface FileRevision {
 const DB_NAME = 'akos_revisions_v1';
 const STORE_NAME = 'revisions';
 const MAX_PER_FILE = 15;
+let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (dbPromise) return dbPromise;
+  dbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      dbPromise = null;
       reject(new Error('IndexedDB unavailable'));
       return;
     }
@@ -24,9 +27,19 @@ function openDb(): Promise<IDBDatabase> {
         store.createIndex('by_path', 'filePath', { unique: false });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Failed to open revisions DB'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        dbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      dbPromise = null;
+      reject(req.error ?? new Error('Failed to open revisions DB'));
+    };
   });
+  return dbPromise;
 }
 
 export async function listFileRevisions(filePath: string): Promise<FileRevision[]> {
@@ -39,7 +52,6 @@ export async function listFileRevisions(filePath: string): Promise<FileRevision[
       req.onsuccess = () => resolve((req.result as FileRevision[]) ?? []);
       req.onerror = () => reject(req.error);
     });
-    db.close();
     return list.sort((a, b) => b.savedAt - a.savedAt);
   } catch {
     return [];
@@ -71,7 +83,6 @@ export async function saveFileRevision(filePath: string, content: string): Promi
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     // Ignore storage failures
   }
@@ -96,7 +107,6 @@ export async function renameFileRevisions(oldPath: string, newPath: string): Pro
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     // Ignore storage failures
   }
@@ -111,7 +121,6 @@ export async function clearAllRevisions(): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-    db.close();
   } catch {
     // Ignore storage failures
   }

@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
 import { Activity, HardDrive, ListTree, Square } from 'lucide-react';
+import { useProcVersion } from '../kernel/hooks';
 import { kernel } from '../kernel/kernel';
 import { formatBytes } from '../kernel/vfs';
 
 interface TaskManagerProps {
-  procVersion: number;
   vfsVersion: number;
 }
 
@@ -25,7 +25,8 @@ function Sparkline({ data, max, color }: { data: number[]; max: number; color: s
   );
 }
 
-export function TaskManager({ procVersion, vfsVersion }: TaskManagerProps) {
+export function TaskManager({ vfsVersion }: TaskManagerProps) {
+  const procVersion = useProcVersion();
   const [tab, setTab] = useState<'processes' | 'performance' | 'mounts'>('processes');
   const [cpuHist, setCpuHist] = useState<number[]>(() => Array(24).fill(3.2));
   const [memHist, setMemHist] = useState<number[]>(() => Array(24).fill(52));
