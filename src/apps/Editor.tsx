@@ -10,6 +10,7 @@ import {
   Folder,
   FolderOpen,
   FolderPlus,
+  Hash,
   History,
   PanelLeft,
   Pencil,
@@ -23,7 +24,11 @@ import {
   WrapText,
   X,
 } from 'lucide-react';
-import { CodeMirrorEditor, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
+import {
+  CodeMirrorEditor,
+  detectLanguageLabel,
+  type CodeMirrorHandle,
+} from '../components/CodeMirrorEditor';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { kernel } from '../kernel/kernel';
 import {
@@ -59,6 +64,45 @@ interface EditorTab {
 
 const AUTOSAVE_KEY = 'akos_editor_autosave';
 const EDITOR_TABS_KEY = 'akos_editor_tabs_v1';
+const EDITOR_PREFS_KEY = 'akos_editor_prefs_v1';
+const EDITOR_RECENT_KEY = 'akos_editor_recent_v1';
+const LARGE_FILE_BYTES = 200 * 1024;
+
+interface EditorPrefs {
+  wrap: boolean;
+  showLineNumbers: boolean;
+  tabSize: 2 | 4;
+}
+
+function loadEditorPrefs(): EditorPrefs {
+  try {
+    const raw = window.localStorage.getItem(EDITOR_PREFS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<EditorPrefs>;
+      return {
+        wrap: typeof parsed.wrap === 'boolean' ? parsed.wrap : true,
+        showLineNumbers: typeof parsed.showLineNumbers === 'boolean' ? parsed.showLineNumbers : true,
+        tabSize: parsed.tabSize === 4 ? 4 : 2,
+      };
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  return { wrap: true, showLineNumbers: true, tabSize: 2 };
+}
+
+function loadRecentFiles(): string[] {
+  try {
+    const raw = window.localStorage.getItem(EDITOR_RECENT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    return Array.isArray(parsed)
+      ? parsed.filter((p): p is string => typeof p === 'string' && !isLocalPath(p)).slice(0, 8)
+      : [];
+  } catch {
+    return [];
+  }
+}
 
 interface SavedEditorTabs {
   paths: string[];
@@ -410,7 +454,22 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   const initState = useMemo(() => loadInitialEditorTabs(win.launchArgs?.filePath ?? null), []); // eslint-disable-line react-hooks/exhaustive-deps
   const [tabs, setTabs] = useState<EditorTab[]>(initState.tabs);
   const [activeId, setActiveId] = useState<string>(initState.activeId);
-  const [wrap, setWrap] = useState(true);
+  const [prefs, setPrefs] = useState<EditorPrefs>(() => loadEditorPrefs());
+  const [recentFiles, setRecentFiles] = useState<string[]>(() => loadRecentFiles());
+  const wrap = prefs.wrap;
+  const showLineNumbers = prefs.showLineNumbers;
+  const tabSize = prefs.tabSize;
+  const updatePrefs = (patch: Partial<EditorPrefs>) => {
+    setPrefs((prev) => {
+      const next = { ...prev, ...patch };
+      try {
+        window.localStorage.setItem(EDITOR_PREFS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
   const [showSidebar, setShowSidebar] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   );
@@ -748,7 +807,21 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     kernel.notify('Saved', `Wrote ${norm}`, 'success', 'editor');
   };
 
+  const recordRecent = useCallback((filePath: string) => {
+    if (!filePath || isLocalPath(filePath)) return;
+    setRecentFiles((prev) => {
+      const next = [filePath, ...prev.filter((p) => p !== filePath)].slice(0, 8);
+      try {
+        window.localStorage.setItem(EDITOR_RECENT_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  }, []);
+
   const openInTab = useCallback((path: string) => {
+    recordRecent(path);
     setTabs((prev) => {
       const existing = prev.find((t) => t.filePath === path);
       if (existing) {
@@ -760,7 +833,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       return [...prev, next];
     });
     setShowOpen(false);
-  }, []);
+  }, [recordRecent]);
 
   const newTab = () => {
     const next = makeTab(null);
@@ -819,8 +892,21 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   };
 
   const content = activeTab?.content ?? '';
+  const isLargeFile = content.length > LARGE_FILE_BYTES;
+  const langLabel = detectLanguageLabel(activeName);
   const linesCount = content === '' ? 1 : content.split('\n').length;
   const wordsCount = content.trim() === '' ? 0 : content.trim().split(/\s+/).length;
+
+  const closeOtherTabs = () => {
+    if (!activeTab) return;
+    const hasDirtyOthers = tabs.some((t) => t.id !== activeTab.id && t.content !== t.savedContent);
+    if (hasDirtyOthers) {
+      kernel.notify('Unsaved tabs kept', 'Save or close modified tabs individually first.', 'warning', 'editor');
+      setTabs((prev) => prev.filter((t) => t.id === activeTab.id || t.content !== t.savedContent));
+      return;
+    }
+    setTabs([activeTab]);
+  };
 
   return (
     <div
@@ -845,6 +931,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
               key={tab.id}
               className={`editor__tab ${tab.id === activeTab?.id ? 'editor__tab--active' : ''}`}
               onClick={() => setActiveId(tab.id)}
+              title={tab.filePath ?? 'Unsaved buffer'}
             >
               <span>{dirty ? `• ${label}` : label}</span>
               <button
@@ -864,6 +951,17 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         <button type="button" className="editor__tab-add" onClick={newTab} title="New tab">
           <Plus size={13} />
         </button>
+        {tabs.length > 1 && (
+          <button
+            type="button"
+            className="editor__tab-add"
+            onClick={closeOtherTabs}
+            title="Close other saved tabs"
+            aria-label="Close other saved tabs"
+          >
+            <X size={12} />
+          </button>
+        )}
       </div>
 
       <div className="editor__toolbar">
@@ -953,9 +1051,30 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         </button>
         <button
           type="button"
+          className={`tool-btn ${showLineNumbers ? 'tool-btn--active' : ''}`}
+          onClick={() => updatePrefs({ showLineNumbers: !showLineNumbers })}
+          title="Toggle line numbers"
+          aria-label="Toggle line numbers"
+          aria-pressed={showLineNumbers}
+        >
+          <Hash size={13} />
+        </button>
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => updatePrefs({ tabSize: tabSize === 2 ? 4 : 2 })}
+          title={`Indentation: ${tabSize} spaces (click to switch)`}
+          aria-label={`Tab size ${tabSize} spaces`}
+        >
+          <span className="mono">{tabSize}sp</span>
+        </button>
+        <button
+          type="button"
           className={`tool-btn ${wrap ? 'tool-btn--active' : ''}`}
-          onClick={() => setWrap((w) => !w)}
+          onClick={() => updatePrefs({ wrap: !wrap })}
           title="Toggle line wrap"
+          aria-label="Toggle line wrap"
+          aria-pressed={wrap}
         >
           <WrapText size={14} />
         </button>
@@ -992,8 +1111,46 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         </button>
       </div>
 
+      {isLargeFile && (
+        <div className="editor__large-banner" role="status">
+          <span>
+            Large file ({Math.round(content.length / 1024)} KB) — disabling wrap or autosave keeps typing responsive.
+          </span>
+          {wrap && (
+            <button type="button" className="tool-btn" onClick={() => updatePrefs({ wrap: false })}>
+              Disable Wrap
+            </button>
+          )}
+          {autosave && !isLocalPath(activeTab?.filePath) && (
+            <button type="button" className="tool-btn" onClick={toggleAutosave}>
+              Pause Autosave
+            </button>
+          )}
+        </div>
+      )}
+
       {showOpen && (
         <div className="editor__drawer">
+          {recentFiles.filter((p) => kernel.vfs.exists(p)).length > 0 && (
+            <>
+              <div className="editor__drawer-title">Recent Files</div>
+              <div className="editor__file-list" style={{ marginBottom: 8 }}>
+                {recentFiles
+                  .filter((p) => kernel.vfs.exists(p))
+                  .map((p) => (
+                    <button
+                      key={`rec-${p}`}
+                      type="button"
+                      className="editor__file-item"
+                      onClick={() => openInTab(p)}
+                    >
+                      <span>{basename(p)}</span>
+                      <span className="muted mono">{p}</span>
+                    </button>
+                  ))}
+              </div>
+            </>
+          )}
           <div className="editor__drawer-title">Open in tab from /home/user</div>
           <div className="editor__file-list">
             {textFiles.map((f) => (
@@ -1147,6 +1304,8 @@ export function Editor({ win, vfsVersion }: EditorProps) {
                   fileName={activeName}
                   theme={theme}
                   wrap={wrap}
+                  showLineNumbers={showLineNumbers}
+                  tabSize={tabSize}
                   onChange={(next) => updateActiveTab({ content: next })}
                   onSave={() => void saveTab()}
                 />
@@ -1162,6 +1321,8 @@ export function Editor({ win, vfsVersion }: EditorProps) {
               fileName={activeName}
               theme={theme}
               wrap={wrap}
+              showLineNumbers={showLineNumbers}
+              tabSize={tabSize}
               onChange={(next) => updateActiveTab({ content: next })}
               onSave={() => void saveTab()}
             />
@@ -1181,8 +1342,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
               : ''}
         </span>
         <span className="muted editor__meta">
-          Ln {linesCount} · {wordsCount}w · {content.length}c
-          <span className="editor__engine"> · CodeMirror 6</span>
+          {langLabel} · {tabSize}sp · Ln {linesCount} · {wordsCount}w · {content.length}c
         </span>
       </footer>
 
