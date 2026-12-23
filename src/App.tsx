@@ -106,12 +106,26 @@ export function App() {
   const [switcherIdx, setSwitcherIdx] = useState(0);
 
   useEffect(() => {
+    const isEditableOrTerminal = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      const tag = target.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable) {
+        return true;
+      }
+      return Boolean(target.closest('.cm-editor, .xterm, [data-akos-capture-keys]'));
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (!state.booted) return;
-      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+      const cur = kernel.getSnapshot();
+      const shortcutMode = cur.settings.launcherShortcut ?? 'both';
+      const allowCtrlK = shortcutMode === 'both' || shortcutMode === 'ctrl+k';
+      const allowAltSpace = shortcutMode === 'both' || shortcutMode === 'alt+space';
+
+      if (allowCtrlK && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setLauncherOpen((v) => !v);
-      } else if (e.altKey && e.code === 'Space') {
+      } else if (allowAltSpace && e.altKey && e.code === 'Space') {
         e.preventDefault();
         setLauncherOpen((v) => !v);
       } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 't') {
@@ -119,13 +133,11 @@ export function App() {
         kernel.openApp('terminal');
       } else if (e.ctrlKey && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault();
-        const cur = kernel.getSnapshot().activeWorkspace;
-        const next = e.key === 'ArrowLeft' ? (cur + 2) % 3 : (cur + 1) % 3;
+        const next = e.key === 'ArrowLeft' ? (cur.activeWorkspace + 2) % 3 : (cur.activeWorkspace + 1) % 3;
         kernel.switchWorkspace(next);
         kernel.notify(`Workspace ${next + 1}`, 'Use Ctrl+Alt+Left/Right to switch.', 'info');
       } else if (e.altKey && e.key === 'Tab') {
         e.preventDefault();
-        const cur = kernel.getSnapshot();
         const wsWins = cur.windows.filter((w) => w.workspace === cur.activeWorkspace);
         if (wsWins.length === 0) return;
         if (!switcherOpen) {
@@ -144,8 +156,13 @@ export function App() {
       } else if (e.key === 'Escape' && switcherOpen) {
         e.preventDefault();
         setSwitcherOpen(false);
-      } else if (e.altKey && ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)) {
-        const cur = kernel.getSnapshot();
+      } else if (
+        (cur.settings.enableAltSnap ?? true) &&
+        e.altKey &&
+        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
+      ) {
+        // Never hijack word-jump/line-move inside CodeMirror, xterm, or form inputs
+        if (isEditableOrTerminal(e.target)) return;
         const active = cur.windows.find((w) => w.id === cur.activeWindowId);
         if (!active) return;
         e.preventDefault();

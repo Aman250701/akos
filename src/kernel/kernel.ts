@@ -985,6 +985,9 @@ export class AkosKernel {
       for (const key of [
         'akos_editor_tabs_v1',
         'akos_editor_autosave',
+        'akos_editor_prefs_v1',
+        'akos_editor_recent_v1',
+        'akos_term_font_size',
         'akos_vm_relay_url',
         'akos_fs_prompt_shown',
         RECENT_APPS_KEY,

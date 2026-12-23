@@ -123,6 +123,9 @@ export interface OsSettings {
   bootAnimation: boolean;
   autoBootLinux: boolean;
   restoreSession: boolean;
+  doNotDisturb?: boolean;
+  enableAltSnap?: boolean;
+  launcherShortcut?: 'both' | 'ctrl+k' | 'alt+space';
   desktopShortcuts?: AppId[];
   pinnedApps?: AppId[];
   favoriteApps?: AppId[];

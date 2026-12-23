@@ -151,6 +151,9 @@ export const DEFAULT_SETTINGS: OsSettings = {
   bootAnimation: true,
   autoBootLinux: true,
   restoreSession: true,
+  doNotDisturb: false,
+  enableAltSnap: true,
+  launcherShortcut: 'both',
 };
 
 export function applyThemeToDocument(settings: OsSettings): void {

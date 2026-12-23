@@ -3,17 +3,11 @@ import { createPortal } from 'react-dom';
 import { Check, Copy, X } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { getLocalMountInfo, isLocalMountSupported } from '../kernel/localMount';
+import { readStorageStats, type StorageStats } from '../kernel/systemInfo';
 import { formatBytes } from '../kernel/vfs';
 
 interface DiagnosticsModalProps {
   onClose: () => void;
-}
-
-interface StorageStats {
-  supported: boolean;
-  usage: number | null;
-  quota: number | null;
-  persisted: boolean | null;
 }
 
 export function DiagnosticsModal({ onClose }: DiagnosticsModalProps) {
@@ -41,32 +35,9 @@ export function DiagnosticsModal({ onClose }: DiagnosticsModalProps) {
 
   useEffect(() => {
     let cancelled = false;
-    const load = async () => {
-      if (typeof navigator === 'undefined' || !navigator.storage) return;
-      let usage: number | null = null;
-      let quota: number | null = null;
-      let persisted: boolean | null = null;
-      try {
-        if (navigator.storage.estimate) {
-          const est = await navigator.storage.estimate();
-          usage = typeof est.usage === 'number' ? est.usage : null;
-          quota = typeof est.quota === 'number' ? est.quota : null;
-        }
-      } catch {
-        // Ignore estimate failures
-      }
-      try {
-        if (navigator.storage.persisted) {
-          persisted = await navigator.storage.persisted();
-        }
-      } catch {
-        // Ignore persisted failures
-      }
-      if (!cancelled) {
-        setStorage({ supported: true, usage, quota, persisted });
-      }
-    };
-    void load();
+    void readStorageStats().then((stats) => {
+      if (!cancelled) setStorage(stats);
+    });
     return () => {
       cancelled = true;
     };

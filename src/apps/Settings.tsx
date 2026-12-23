@@ -4,6 +4,7 @@ import {
   Cpu,
   Download,
   HardDrive,
+  Keyboard,
   Monitor,
   Palette,
   RotateCcw,
@@ -13,6 +14,7 @@ import {
 import { ConfirmModal } from '../components/ConfirmModal';
 import { DiagnosticsModal } from '../components/DiagnosticsModal';
 import { kernel } from '../kernel/kernel';
+import { readStorageStats } from '../kernel/systemInfo';
 import { ACCENTS, WALLPAPERS } from '../kernel/theme';
 import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
 import { formatBytes, type VfsSnapshot } from '../kernel/vfs';
@@ -23,11 +25,14 @@ interface SettingsProps {
   initialSection?: string;
 }
 
-type Section = 'appearance' | 'desktop' | 'storage' | 'system';
+type Section = 'appearance' | 'desktop' | 'shortcuts' | 'storage' | 'system';
 
 export function Settings({ settings, vfsVersion, initialSection }: SettingsProps) {
   const [section, setSection] = useState<Section>(
-    initialSection === 'system' || initialSection === 'storage' || initialSection === 'desktop'
+    initialSection === 'system' ||
+      initialSection === 'storage' ||
+      initialSection === 'desktop' ||
+      initialSection === 'shortcuts'
       ? initialSection
       : 'appearance',
   );
@@ -45,28 +50,11 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
   useEffect(() => {
     if (section !== 'storage') return;
     let cancelled = false;
-    const load = async () => {
-      if (typeof navigator === 'undefined' || !navigator.storage) return;
-      let usageBytes: number | null = null;
-      let quotaBytes: number | null = null;
-      let persisted: boolean | null = null;
-      try {
-        if (navigator.storage.estimate) {
-          const est = await navigator.storage.estimate();
-          usageBytes = typeof est.usage === 'number' ? est.usage : null;
-          quotaBytes = typeof est.quota === 'number' ? est.quota : null;
-        }
-        if (navigator.storage.persisted) {
-          persisted = await navigator.storage.persisted();
-        }
-      } catch {
-        // Ignore storage API errors
-      }
+    void readStorageStats().then((stats) => {
       if (!cancelled) {
-        setStorageInfo({ usage: usageBytes, quota: quotaBytes, persisted });
+        setStorageInfo({ usage: stats.usage, quota: stats.quota, persisted: stats.persisted });
       }
-    };
-    void load();
+    });
     return () => {
       cancelled = true;
     };
@@ -115,6 +103,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
           [
             ['appearance', 'Appearance', Palette],
             ['desktop', 'Desktop', Monitor],
+            ['shortcuts', 'Shortcuts', Keyboard],
             ['storage', 'Storage', HardDrive],
             ['system', 'Kernel & Linux', Cpu],
           ] as const
@@ -214,6 +203,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                 className={`toggle ${settings.glassBlur ? 'on' : ''}`}
                 onClick={() => void kernel.updateSettings({ glassBlur: !settings.glassBlur })}
                 aria-pressed={settings.glassBlur}
+                aria-label="Toggle glass blur"
               >
                 <span />
               </button>
@@ -256,6 +246,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                   void kernel.updateSettings({ showDesktopIcons: !settings.showDesktopIcons })
                 }
                 aria-pressed={settings.showDesktopIcons}
+                aria-label="Toggle desktop icons"
               >
                 <span />
               </button>
@@ -273,6 +264,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                   void kernel.updateSettings({ showClockSeconds: !settings.showClockSeconds })
                 }
                 aria-pressed={settings.showClockSeconds}
+                aria-label="Toggle clock seconds"
               >
                 <span />
               </button>
@@ -290,6 +282,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                   void kernel.updateSettings({ bootAnimation: !settings.bootAnimation })
                 }
                 aria-pressed={settings.bootAnimation}
+                aria-label="Toggle boot animation"
               >
                 <span />
               </button>
@@ -309,6 +302,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                   void kernel.updateSettings({ autoBootLinux: !settings.autoBootLinux })
                 }
                 aria-pressed={settings.autoBootLinux}
+                aria-label="Toggle Linux auto-boot"
               >
                 <span />
               </button>
@@ -328,6 +322,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                   void kernel.updateSettings({ restoreSession: !settings.restoreSession })
                 }
                 aria-pressed={settings.restoreSession}
+                aria-label="Toggle window session restore"
               >
                 <span />
               </button>
@@ -356,6 +351,73 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                 Save Identity
               </button>
             </form>
+          </div>
+        )}
+
+        {section === 'shortcuts' && (
+          <div className="settings__section">
+            <h2>Keyboard Shortcuts</h2>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Launcher Trigger</div>
+                <div className="setting-row__desc">Choose which shortcut opens the app &amp; command launcher.</div>
+              </div>
+              <div className="seg-toggle">
+                {(
+                  [
+                    ['both', 'Both'],
+                    ['ctrl+k', 'Ctrl+K'],
+                    ['alt+space', 'Alt+Space'],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    className={(settings.launcherShortcut ?? 'both') === id ? 'active' : ''}
+                    onClick={() => void kernel.updateSettings({ launcherShortcut: id })}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Alt+Arrow Window Snapping</div>
+                <div className="setting-row__desc">
+                  Snap, maximize, or minimize active windows (automatically bypassed inside CodeMirror &amp; xterm).
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${(settings.enableAltSnap ?? true) ? 'on' : ''}`}
+                onClick={() =>
+                  void kernel.updateSettings({ enableAltSnap: !(settings.enableAltSnap ?? true) })
+                }
+                aria-pressed={settings.enableAltSnap ?? true}
+                aria-label="Toggle Alt+Arrow window snapping"
+              >
+                <span />
+              </button>
+            </div>
+
+            <div className="info-grid">
+              {[
+                ['Open Terminal', 'Ctrl + Alt + T'],
+                ['Switch Workspace', 'Ctrl + Alt + ← / →'],
+                ['Window Switcher', 'Alt + Tab'],
+                ['Snap / Max / Min', 'Alt + ← / → / ↑ / ↓'],
+                ['Undo File Move / Trash', 'Ctrl + Z'],
+                ['Rename Icon / File', 'F2'],
+              ].map(([label, keys]) => (
+                <div key={label} className="info-tile">
+                  <span className="info-tile__label">{label}</span>
+                  <span className="info-tile__val mono">{keys}</span>
+                </div>
+              ))}
+            </div>
           </div>
         )}
 
@@ -478,6 +540,35 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
               <div className="info-tile">
                 <span className="info-tile__label">Linux Subsystem</span>
                 <span className="info-tile__val">v86 · Alpine Linux 3.25</span>
+              </div>
+              <div className="info-tile">
+                <span className="info-tile__label">Logical CPU Cores</span>
+                <span className="info-tile__val mono">
+                  {typeof navigator !== 'undefined' && navigator.hardwareConcurrency
+                    ? `${navigator.hardwareConcurrency}`
+                    : 'Unknown'}
+                </span>
+              </div>
+              <div className="info-tile">
+                <span className="info-tile__label">Browser Online</span>
+                <span className="info-tile__val">
+                  {typeof navigator !== 'undefined' && navigator.onLine ? 'Online' : 'Offline'}
+                </span>
+              </div>
+              <div className="info-tile">
+                <span className="info-tile__label">Viewport</span>
+                <span className="info-tile__val mono">
+                  {typeof window !== 'undefined' ? `${window.innerWidth}×${window.innerHeight}` : '—'}
+                </span>
+              </div>
+              <div className="info-tile">
+                <span className="info-tile__label">Reduced Motion</span>
+                <span className="info-tile__val">
+                  {typeof window !== 'undefined' &&
+                  window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+                    ? 'Requested'
+                    : 'Normal'}
+                </span>
               </div>
             </div>
 
