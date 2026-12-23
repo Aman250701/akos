@@ -44,6 +44,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
   const [activePath, setActivePath] = useState<string | null>(win.launchArgs?.filePath ?? null);
   const [zoom, setZoom] = useState(1);
   const [slideshow, setSlideshow] = useState(false);
+  const [mediaError, setMediaError] = useState<string | null>(null);
   const [localBlob, setLocalBlob] = useState<{
     path: string;
     url: string;
@@ -52,6 +53,10 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
   } | null>(null);
   const [vfsBlobUrl, setVfsBlobUrl] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setMediaError(null);
+  }, [activePath]);
 
   const items = useMemo<VfsNode[]>(() => {
     const all = kernel.vfs
@@ -98,6 +103,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
       })
       .catch((err) => {
         if (!cancelled) {
+          setMediaError(err instanceof Error ? err.message : String(err));
           kernel.notify('Open failed', err instanceof Error ? err.message : String(err), 'error', 'gallery');
         }
       });
@@ -204,11 +210,19 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
 
         {displayPath && isImageFile(displayPath) && (
           <>
-            <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} title="Zoom out">
+            <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.max(0.5, z - 0.25))} title="Zoom out" aria-label="Zoom out">
               <ZoomOut size={14} />
             </button>
-            <span className="mono small muted">{Math.round(zoom * 100)}%</span>
-            <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.min(3, z + 0.25))} title="Zoom in">
+            <button
+              type="button"
+              className="tool-btn mono small"
+              onClick={() => setZoom(1)}
+              title="Reset zoom to 100%"
+              aria-label="Reset zoom"
+            >
+              {Math.round(zoom * 100)}%
+            </button>
+            <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.min(3, z + 0.25))} title="Zoom in" aria-label="Zoom in">
               <ZoomIn size={14} />
             </button>
             {!activeIsLocal && (
@@ -233,6 +247,19 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
               </>
             )}
           </>
+        )}
+
+        {displayPath && isPdfFile(displayPath) && activeMediaSrc && (
+          <a
+            href={activeMediaSrc}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="tool-btn"
+            style={{ textDecoration: 'none' }}
+            title="Open PDF in a browser tab (helpful on iPad/Safari)"
+          >
+            <span>Open in Tab</span>
+          </a>
         )}
 
         {displayPath && (
@@ -291,35 +318,68 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
           )}
 
           <div className="gallery__viewer">
-            {isImageFile(displayPath) && activeMediaSrc && (
-              <img
-                src={activeMediaSrc}
-                alt={displayName}
-                className="gallery__image"
-                style={{ transform: `scale(${zoom})` }}
-              />
-            )}
-            {isAudioFile(displayPath) && activeMediaSrc && (
-              <div className="gallery__audio-card">
-                <Music2 size={46} className="gallery__audio-icon" />
-                <div className="strong">{displayName}</div>
-                <div className="muted small mono">{formatBytes(displaySize)}</div>
-                <audio controls autoPlay src={activeMediaSrc} className="gallery__audio" />
+            {mediaError ? (
+              <div className="explorer__empty">
+                Could not preview {displayName}: {mediaError}. Use Download above to open it on your device.
               </div>
-            )}
-            {isVideoFile(displayPath) && activeMediaSrc && (
-              <video controls autoPlay src={activeMediaSrc} className="gallery__video" />
-            )}
-            {isPdfFile(displayPath) && (
-              activeMediaSrc ? (
-                <iframe
-                  src={activeMediaSrc}
-                  title={displayName}
-                  className="gallery__pdf"
-                />
-              ) : (
-                <div className="explorer__empty">Loading PDF preview…</div>
-              )
+            ) : (
+              <>
+                {isImageFile(displayPath) && (
+                  activeMediaSrc ? (
+                    <img
+                      src={activeMediaSrc}
+                      alt={displayName}
+                      className="gallery__image"
+                      style={{ transform: `scale(${zoom})` }}
+                      onError={() => setMediaError('Unsupported or corrupted image data')}
+                    />
+                  ) : (
+                    <div className="explorer__empty">Loading image…</div>
+                  )
+                )}
+                {isAudioFile(displayPath) && (
+                  activeMediaSrc ? (
+                    <div className="gallery__audio-card">
+                      <Music2 size={46} className="gallery__audio-icon" />
+                      <div className="strong">{displayName}</div>
+                      <div className="muted small mono">{formatBytes(displaySize)}</div>
+                      <audio
+                        controls
+                        autoPlay
+                        src={activeMediaSrc}
+                        className="gallery__audio"
+                        onError={() => setMediaError('Unsupported audio format')}
+                      />
+                    </div>
+                  ) : (
+                    <div className="explorer__empty">Loading audio…</div>
+                  )
+                )}
+                {isVideoFile(displayPath) && (
+                  activeMediaSrc ? (
+                    <video
+                      controls
+                      autoPlay
+                      src={activeMediaSrc}
+                      className="gallery__video"
+                      onError={() => setMediaError('Unsupported video format')}
+                    />
+                  ) : (
+                    <div className="explorer__empty">Loading video…</div>
+                  )
+                )}
+                {isPdfFile(displayPath) && (
+                  activeMediaSrc ? (
+                    <iframe
+                      src={activeMediaSrc}
+                      title={displayName}
+                      className="gallery__pdf"
+                    />
+                  ) : (
+                    <div className="explorer__empty">Loading PDF preview…</div>
+                  )
+                )}
+              </>
             )}
           </div>
 
@@ -373,7 +433,11 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
 
       <footer className="editor__status">
         <span>{displayPath ? displayPath : `${items.length} media item${items.length === 1 ? '' : 's'}`}</span>
-        <span className="muted">{displayPath ? formatBytes(displaySize) : 'Pictures · Documents · Downloads · Home'}</span>
+        <span className="muted">
+          {displayPath
+            ? `${formatBytes(displaySize)}${displaySize > 10 * 1024 * 1024 && !activeIsLocal ? ' · Large VFS file' : ''}${isPdfFile(displayPath) ? ' · Use Open in Tab if inline PDF is blank' : ''}`
+            : 'Pictures · Documents · Downloads · Home'}
+        </span>
       </footer>
     </div>
   );
