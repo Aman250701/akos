@@ -67,13 +67,43 @@ btn.addEventListener('click', () => {
 console.log('Playground ready inside AKOS sandbox.');
 `;
 
+const STARTER_TEMPLATES: Record<string, { label: string; html: string; css: string; js: string }> = {
+  counter: {
+    label: 'Counter Card',
+    html: STARTER_HTML,
+    css: STARTER_CSS,
+    js: STARTER_JS,
+  },
+  clock: {
+    label: 'Digital Clock',
+    html: `<main class="clock-card">\n  <div class="label">Live Clock</div>\n  <div id="time">00:00:00</div>\n  <div id="date"></div>\n</main>\n`,
+    css: `body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1120;color:#f1f5f9;font-family:system-ui,sans-serif}\n.clock-card{padding:28px 36px;border-radius:18px;border:1px solid #334155;background:#111827;text-align:center}\n.label{font-size:12px;letter-spacing:.12em;text-transform:uppercase;color:#38bdf8}\n#time{font:700 44px ui-monospace,monospace;margin:8px 0}\n#date{font-size:13px;color:#94a3b8}\n`,
+    js: `function tick() {\n  const now = new Date();\n  document.getElementById('time').textContent = now.toLocaleTimeString();\n  document.getElementById('date').textContent = now.toDateString();\n}\ntick();\nsetInterval(tick, 1000);\nconsole.log('Clock started');\n`,
+  },
+  todo: {
+    label: 'Quick Todo',
+    html: `<main class="wrap">\n  <h2>Tasks</h2>\n  <form id="f"><input id="inp" placeholder="Add task..." /><button>Add</button></form>\n  <ul id="list"></ul>\n</main>\n`,
+    css: `body{margin:0;padding:24px;background:#0f172a;color:#f8fafc;font-family:system-ui,sans-serif}\n.wrap{max-width:340px;margin:0 auto}\nform{display:flex;gap:6px;margin-bottom:12px}\ninput{flex:1;padding:8px 10px;border-radius:8px;border:1px solid #334155;background:#1e293b;color:#f8fafc}\nbutton{padding:8px 12px;border:0;border-radius:8px;background:#38bdf8;color:#06131f;font-weight:700;cursor:pointer}\nul{padding:0;list-style:none;display:grid;gap:6px}\nli{padding:8px 10px;border-radius:8px;background:#1e293b;cursor:pointer}\nli.done{text-decoration:line-through;opacity:.5}\n`,
+    js: `const f = document.getElementById('f'), inp = document.getElementById('inp'), list = document.getElementById('list');\nf.onsubmit = (e) => {\n  e.preventDefault();\n  const v = inp.value.trim();\n  if (!v) return;\n  const li = document.createElement('li');\n  li.textContent = v;\n  li.onclick = () => li.classList.toggle('done');\n  list.appendChild(li);\n  inp.value = '';\n  console.log('Added:', v);\n};\n`,
+  },
+};
+
+function makeNonce(winId: string): string {
+  const rand =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  return `pg-${winId}-${rand}`;
+}
+
 function buildSrcDoc(html: string, css: string, js: string, nonce: string): string {
   const safeJs = js.replace(/<\/script/gi, '<\\/script');
+  const safeCss = css.replace(/<\/style/gi, '<\\/style');
   return `<!doctype html>
 <html>
 <head>
 <meta charset="utf-8" />
-<style>${css}</style>
+<style>${safeCss}</style>
 </head>
 <body>
 ${html}
@@ -109,7 +139,7 @@ ${safeJs}
 }
 
 export function Playground({ win, vfsVersion }: PlaygroundProps) {
-  const nonceRef = useRef(`pg-${win.id}-${Math.random().toString(36).slice(2, 7)}`);
+  const nonceRef = useRef(makeNonce(win.id));
   const [projectDir, setProjectDir] = useState(`${PROJECTS_ROOT}/starter`);
   const [tab, setTab] = useState<LangTab>('html');
   const [html, setHtml] = useState(STARTER_HTML);
@@ -255,6 +285,30 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
           ))}
         </select>
 
+        <select
+          className="pg-select"
+          defaultValue=""
+          onChange={(e) => {
+            const tpl = STARTER_TEMPLATES[e.target.value];
+            if (!tpl) return;
+            setHtml(tpl.html);
+            setCss(tpl.css);
+            setJs(tpl.js);
+            setLogs([]);
+            setSrcDoc(buildSrcDoc(tpl.html, tpl.css, tpl.js, nonceRef.current));
+            setRunId((n) => n + 1);
+            e.target.value = '';
+          }}
+          aria-label="Load starter example"
+        >
+          <option value="">Examples…</option>
+          {Object.entries(STARTER_TEMPLATES).map(([id, tpl]) => (
+            <option key={id} value={id}>
+              {tpl.label}
+            </option>
+          ))}
+        </select>
+
         <button type="button" className="tool-btn" onClick={() => void createProject()} title="New project">
           <FolderPlus size={14} />
           <span>New</span>
@@ -336,7 +390,9 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
             </div>
             <div className="pg-console__body">
               {logs.length === 0 ? (
-                <span className="muted small">console.log output appears here.</span>
+                <span className="muted small">
+                  Sandboxed iframe (allow-scripts only — no host DOM or storage access). console.log &amp; errors appear here.
+                </span>
               ) : (
                 logs.map((entry, idx) => (
                   <div key={idx} className={`pg-log pg-log--${entry.level}`}>
