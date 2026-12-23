@@ -2,6 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import {
   AlertTriangle,
   Bell,
+  BellOff,
   CheckCircle2,
   Cpu,
   Eye,
@@ -112,6 +113,19 @@ export function ControlCenter({ open, onClose, settings, history }: ControlCente
           >
             <Cpu size={15} />
             <span>Auto-Boot VM</span>
+          </button>
+
+          <button
+            type="button"
+            className={`cc-tile ${settings.doNotDisturb ? 'active' : ''}`}
+            onClick={() =>
+              void kernel.updateSettings({ doNotDisturb: !settings.doNotDisturb })
+            }
+            aria-pressed={Boolean(settings.doNotDisturb)}
+            title="Silence popup toasts (errors still appear; everything is kept in history)"
+          >
+            {settings.doNotDisturb ? <BellOff size={15} /> : <Bell size={15} />}
+            <span>{settings.doNotDisturb ? 'DND On' : 'Do Not Disturb'}</span>
           </button>
         </div>
       </div>

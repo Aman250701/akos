@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Bell, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react';
+import { Activity, Bell, BellOff, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import type { OsSettings, WindowState } from '../kernel/types';
@@ -173,10 +173,10 @@ export const TopBar = memo(function TopBar({
           type="button"
           className={`top-bar__icon-btn top-bar__bell ${controlOpen ? 'top-bar__bell--active' : ''}`}
           onClick={onToggleControl}
-          title="Notification Center & Quick Settings"
+          title={settings.doNotDisturb ? 'Notification Center (Do Not Disturb On)' : 'Notification Center & Quick Settings'}
           aria-label="Open Notification Center and Quick Settings"
         >
-          <Bell size={13} />
+          {settings.doNotDisturb ? <BellOff size={13} /> : <Bell size={13} />}
           {notificationCount > 0 && <span className="top-bar__badge">{Math.min(notificationCount, 9)}</span>}
         </button>
 

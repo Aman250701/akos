@@ -85,6 +85,7 @@ export class AkosKernel {
   private winCounter = 1;
   private telemetryTimer: number | null = null;
   private sessionSaveTimer: number | null = null;
+  private toastTimers = new Map<string, number>();
   private bootStarted = false;
   private undoStack: UndoEntry[] = [];
 
@@ -667,25 +668,64 @@ export class AkosKernel {
     level: NotificationLevel = 'info',
     appId?: AppId,
   ): void => {
+    const now = Date.now();
+    // Collapse duplicate active toast (same title, body, and level) instead of flooding the screen
+    const existing = this.state.notifications.find(
+      (n) => n.title === title && n.body === body && n.level === level,
+    );
+    if (existing) {
+      const updated: NotificationItem = { ...existing, createdAt: now };
+      const prevTimer = this.toastTimers.get(existing.id);
+      if (prevTimer !== undefined) window.clearTimeout(prevTimer);
+      this.setState({
+        notifications: [updated, ...this.state.notifications.filter((n) => n.id !== existing.id)],
+      });
+      const timerId = window.setTimeout(() => {
+        this.toastTimers.delete(existing.id);
+        this.dismissNotification(existing.id);
+      }, 4500);
+      this.toastTimers.set(existing.id, timerId);
+      return;
+    }
+
     const item: NotificationItem = {
-      id: `note-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: `note-${now}-${Math.random().toString(36).slice(2, 6)}`,
       title,
       body,
       level,
-      createdAt: Date.now(),
+      createdAt: now,
       appId,
     };
+    const suppressToast = Boolean(this.state.settings.doNotDisturb) && level !== 'error';
+    const nextHistory = [
+      item,
+      ...this.state.notificationHistory.filter(
+        (n) => !(n.title === title && n.body === body && n.level === level && now - n.createdAt < 4000),
+      ),
+    ].slice(0, 30);
+
     this.setState({
-      notifications: [item, ...this.state.notifications].slice(0, 6),
-      notificationHistory: [item, ...this.state.notificationHistory].slice(0, 30),
+      notifications: suppressToast
+        ? this.state.notifications
+        : [item, ...this.state.notifications].slice(0, 4),
+      notificationHistory: nextHistory,
     });
     this.bus.emit('notification:push', item);
-    window.setTimeout(() => {
-      this.dismissNotification(item.id);
-    }, 4500);
+    if (!suppressToast) {
+      const timerId = window.setTimeout(() => {
+        this.toastTimers.delete(item.id);
+        this.dismissNotification(item.id);
+      }, 4500);
+      this.toastTimers.set(item.id, timerId);
+    }
   };
 
   dismissNotification = (id: string): void => {
+    const timer = this.toastTimers.get(id);
+    if (timer !== undefined) {
+      window.clearTimeout(timer);
+      this.toastTimers.delete(id);
+    }
     this.setState({
       notifications: this.state.notifications.filter((n) => n.id !== id),
     });
@@ -1012,6 +1052,10 @@ export class AkosKernel {
       window.clearTimeout(this.sessionSaveTimer);
       this.sessionSaveTimer = null;
     }
+    for (const timer of this.toastTimers.values()) {
+      window.clearTimeout(timer);
+    }
+    this.toastTimers.clear();
   }
 }
 

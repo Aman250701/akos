@@ -1295,11 +1295,11 @@
 /* ── Toasts ──────────────────────────────────────────────── */
 .toast-stack {
   position: fixed;
-  top: 44px;
-  right: 12px;
-  z-index: 6500;
+  bottom: 92px;
+  right: 14px;
+  z-index: 6400;
   display: flex;
-  flex-direction: column;
+  flex-direction: column-reverse;
   gap: 8px;
   width: min(320px, calc(100vw - 24px));
   pointer-events: none;
@@ -1316,6 +1316,12 @@
   backdrop-filter: blur(20px);
   box-shadow: var(--shadow-float);
   border-left: 3px solid var(--accent);
+  animation: akos-toast-in 160ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes akos-toast-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to { opacity: 1; transform: translateY(0); }
 }
 
 .toast--success { border-left-color: var(--ok); }
