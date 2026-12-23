@@ -383,8 +383,8 @@
 }
 
 .desktop-icon:hover {
-  background: rgba(255, 255, 255, 0.09);
-  border-color: rgba(255, 255, 255, 0.14);
+  background: var(--surface-hover);
+  border-color: var(--border-subtle);
 }
 
 .desktop-icon--selected {
@@ -434,7 +434,7 @@
   line-height: 1.25;
   text-align: center;
   text-shadow: var(--desktop-label-shadow);
-  word-break: break-word;
+  overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;

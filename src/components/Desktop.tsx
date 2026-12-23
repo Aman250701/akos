@@ -2,6 +2,7 @@ import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { APP_MAP } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
+import { getDockSafeBottom, getTopBarHeight, isMobileViewport } from '../kernel/layout';
 import { WALLPAPERS } from '../kernel/theme';
 import type {
   AppId,
@@ -45,28 +46,37 @@ interface DragGhostState {
 const LAYOUT_PATH = '/etc/akos/desktop-layout.json';
 const AKOS_DRAG_MIME = 'application/x-akos-paths';
 const ICON_W = 88;
-const ICON_H = 88;
+const ICON_H = 90;
 const START_X = 18;
 const START_Y = 50;
-const GAP = 10;
+const GAP = 12;
+
+function getIconMetrics(): { w: number; h: number; startX: number; startY: number; gap: number } {
+  if (isMobileViewport()) {
+    return { w: 78, h: 82, startX: 12, startY: getTopBarHeight() + 12, gap: 8 };
+  }
+  return { w: ICON_W, h: ICON_H, startX: START_X, startY: START_Y, gap: GAP };
+}
 
 function defaultPosition(index: number): IconPos {
-  const usableH = Math.max(240, window.innerHeight - START_Y - 96);
-  const perCol = Math.max(1, Math.floor(usableH / (ICON_H + GAP)));
+  const m = getIconMetrics();
+  const usableH = Math.max(240, window.innerHeight - m.startY - getDockSafeBottom() - 18);
+  const perCol = Math.max(1, Math.floor(usableH / (m.h + m.gap)));
   const col = Math.floor(index / perCol);
   const row = index % perCol;
   return {
-    x: START_X + col * (ICON_W + GAP),
-    y: START_Y + row * (ICON_H + GAP),
+    x: m.startX + col * (m.w + m.gap),
+    y: m.startY + row * (m.h + m.gap),
   };
 }
 
 function clampPos(x: number, y: number): IconPos {
-  const maxX = Math.max(START_X, window.innerWidth - ICON_W - 12);
-  const maxY = Math.max(START_Y, window.innerHeight - ICON_H - 86);
+  const m = getIconMetrics();
+  const maxX = Math.max(m.startX, window.innerWidth - m.w - 10);
+  const maxY = Math.max(m.startY, window.innerHeight - m.h - getDockSafeBottom() - 8);
   return {
     x: Math.round(Math.max(8, Math.min(maxX, x))),
-    y: Math.round(Math.max(40, Math.min(maxY, y))),
+    y: Math.round(Math.max(getTopBarHeight() + 6, Math.min(maxY, y))),
   };
 }
 
@@ -167,10 +177,11 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
   // Collision-free slot allocation that reflows icons cleanly on viewport resize
   const effectivePositions = useMemo<Record<string, IconPos>>(() => {
     void viewport;
+    const m = getIconMetrics();
     const map: Record<string, IconPos> = {};
     const occupied: IconPos[] = [];
     const overlaps = (a: IconPos, b: IconPos) =>
-      Math.abs(a.x - b.x) < ICON_W - 10 && Math.abs(a.y - b.y) < ICON_H - 10;
+      Math.abs(a.x - b.x) < m.w - 8 && Math.abs(a.y - b.y) < m.h - 8;
 
     for (const item of items) {
       if (positions[item.id]) {
@@ -505,6 +516,27 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
 
     let moved = false;
     let latestPos = origin;
+    let lastClientX = startX;
+    let lastClientY = startY;
+    let lastDropDir: string | null = null;
+    let rafId = 0;
+
+    const flushDragFrame = () => {
+      rafId = 0;
+      setDragGhost({
+        item,
+        x: lastClientX,
+        y: lastClientY,
+        count: Math.max(1, draggedPaths.length),
+      });
+      if (draggedPaths.length > 0) {
+        const nextDrop = findDropDirUnderPoint(lastClientX, lastClientY, excludedSet);
+        if (nextDrop !== lastDropDir) {
+          lastDropDir = nextDrop;
+          setDropTargetDir(nextDrop);
+        }
+      }
+    };
 
     const onMove = (ev: PointerEvent) => {
       const dx = ev.clientX - startX;
@@ -515,21 +547,21 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
         setDraggingId(item.id);
       }
       latestPos = clampPos(origin.x + dx, origin.y + dy);
-      // Floating portal ghost renders above ALL windows and folders
-      setDragGhost({
-        item,
-        x: ev.clientX,
-        y: ev.clientY,
-        count: Math.max(1, draggedPaths.length),
-      });
-
-      if (draggedPaths.length > 0) {
-        setDropTargetDir(findDropDirUnderPoint(ev.clientX, ev.clientY, excludedSet));
-      }
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      if (!rafId) rafId = window.requestAnimationFrame(flushDragFrame);
     };
 
     const onUp = (ev: PointerEvent) => {
-      el.releasePointerCapture(e.pointerId);
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      try {
+        el.releasePointerCapture(e.pointerId);
+      } catch {
+        // Ignore if capture was already released
+      }
       el.removeEventListener('pointermove', onMove);
       el.removeEventListener('pointerup', onUp);
       el.removeEventListener('pointercancel', onUp);
@@ -620,6 +652,17 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
         e.preventDefault();
         setRenameModal({ node: selItem.node, value: selItem.node.name });
       }
+    } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+      e.preventDefault();
+      setSelectedIds(items.map((it) => it.id));
+    } else if (e.key === 'Enter' && selectedIds.length === 1) {
+      const selItem = items.find((it) => it.id === selectedIds[0]);
+      if (selItem) {
+        e.preventDefault();
+        openItem(selItem);
+      }
+    } else if (e.key === 'Escape' && selectedIds.length > 0) {
+      setSelectedIds([]);
     }
   };
 
@@ -629,13 +672,19 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
     if (!e.ctrlKey && !e.metaKey) setSelectedIds([]);
     const startX = e.clientX;
     const startY = e.clientY;
+    let lastClientX = startX;
+    let lastClientY = startY;
+    let lastHitsSig = '';
+    let rafId = 0;
 
-    const onMove = (ev: PointerEvent) => {
-      const left = Math.min(startX, ev.clientX);
-      const top = Math.min(startY, ev.clientY);
-      const width = Math.abs(ev.clientX - startX);
-      const height = Math.abs(ev.clientY - startY);
+    const flushMarquee = () => {
+      rafId = 0;
+      const left = Math.min(startX, lastClientX);
+      const top = Math.min(startY, lastClientY);
+      const width = Math.abs(lastClientX - startX);
+      const height = Math.abs(lastClientY - startY);
       if (width > 6 || height > 6) {
+        const m = getIconMetrics();
         setMarquee({ x: left, y: top, width, height });
         const right = left + width;
         const bottom = top + height;
@@ -643,19 +692,35 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
           .filter((it, idx) => {
             const p = effectivePositions[it.id] ?? defaultPosition(idx);
             const c = clampPos(p.x, p.y);
-            return c.x < right && c.x + ICON_W > left && c.y < bottom && c.y + ICON_H > top;
+            return c.x < right && c.x + m.w > left && c.y < bottom && c.y + m.h > top;
           })
           .map((it) => it.id);
-        setSelectedIds(hits);
+        const sig = hits.join('\0');
+        if (sig !== lastHitsSig) {
+          lastHitsSig = sig;
+          setSelectedIds(hits);
+        }
       }
     };
+
+    const onMove = (ev: PointerEvent) => {
+      lastClientX = ev.clientX;
+      lastClientY = ev.clientY;
+      if (!rafId) rafId = window.requestAnimationFrame(flushMarquee);
+    };
     const onUp = () => {
+      if (rafId) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
       setMarquee(null);
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   const handleDrop = async (e: React.DragEvent) => {
@@ -732,6 +797,9 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
                 key={item.id}
                 type="button"
                 data-akos-drop-dir={dropDir}
+                aria-label={item.label}
+                aria-pressed={selected}
+                title={item.node ? item.node.path : item.label}
                 className={`desktop-icon ${selected ? 'desktop-icon--selected' : ''} ${dragging ? 'desktop-icon--ghost-source' : ''} ${isDropTarget ? 'desktop-icon--drop-target' : ''}`}
                 style={{ left: clamped.x, top: clamped.y }}
                 onPointerDown={(e) => handleIconPointerDown(e, item, idx)}
