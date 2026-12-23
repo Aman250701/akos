@@ -38,11 +38,14 @@ import {
   dirnameLocalPath,
   downloadLocalFileToHost,
   getLocalMountInfo,
+  getPendingLocalFolderName,
   isLocalMountSupported,
   isLocalPath,
   joinLocalPath,
   listLocalDir,
   mountLocalFolder,
+  preloadPendingLocalFolder,
+  reconnectLocalFolder,
   subscribeLocalMount,
   unmountLocalFolder,
   type LocalMountInfo,
@@ -92,6 +95,9 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   const [confirmLocalDelete, setConfirmLocalDelete] = useState<string[] | null>(null);
   const [localMount, setLocalMount] = useState<LocalMountInfo | null>(() => getLocalMountInfo());
+  const [pendingLocalName, setPendingLocalName] = useState<string | null>(() =>
+    getPendingLocalFolderName(),
+  );
   const [localEntries, setLocalEntries] = useState<VfsNode[]>([]);
   const [localLoading, setLocalLoading] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
@@ -107,9 +113,11 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const clipboard = kernel.getSnapshot().clipboard;
 
   useEffect(() => {
+    void preloadPendingLocalFolder();
     return subscribeLocalMount(() => {
       const info = getLocalMountInfo();
       setLocalMount(info);
+      setPendingLocalName(getPendingLocalFolderName());
       if (!info) {
         setLocalEntries([]);
         setLocalError(null);
@@ -743,6 +751,38 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
               <X size={12} />
             </button>
           </div>
+        )}
+        {!localMount && pendingLocalName && (
+          <button
+            type="button"
+            className="explorer__place"
+            onClick={() => {
+              void reconnectLocalFolder()
+                .then((info) => {
+                  if (info) {
+                    kernel.notify(
+                      'Folder reconnected',
+                      `Reconnected to ${info.name}.`,
+                      'success',
+                      'explorer',
+                    );
+                    navigate(info.rootPath);
+                  }
+                })
+                .catch((err) => {
+                  kernel.notify(
+                    'Reconnect failed',
+                    err instanceof Error ? err.message : String(err),
+                    'error',
+                    'explorer',
+                  );
+                });
+            }}
+            title={`Restore access to ${pendingLocalName}`}
+          >
+            <RotateCcw size={15} />
+            <span>Reconnect {pendingLocalName}</span>
+          </button>
         )}
         <button
           type="button"

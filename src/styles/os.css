@@ -1755,6 +1755,57 @@
   animation: akos-pulse 900ms ease-in-out infinite alternate;
 }
 
+.diag-modal {
+  width: min(460px, calc(100vw - 24px));
+}
+
+.diag-modal__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.diag-modal__head h3 {
+  margin: 0 0 2px;
+  font-size: 15px;
+}
+
+.diag-modal__head p {
+  margin: 0;
+}
+
+.diag-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-card);
+  max-height: 55vh;
+  overflow-y: auto;
+}
+
+.diag-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 11.5px;
+  border-bottom: 1px solid var(--border-subtle);
+  padding-bottom: 5px;
+}
+
+.diag-row:last-child {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.diag-row .mono {
+  text-align: right;
+  word-break: break-word;
+}
+
 @keyframes akos-pulse {
   from { opacity: 0.35; transform: scale(0.8); }
   to { opacity: 1; transform: scale(1.15); }

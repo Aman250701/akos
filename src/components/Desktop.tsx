@@ -84,6 +84,10 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
   );
   const [renameModal, setRenameModal] = useState<{ node: VfsNode; value: string } | null>(null);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [viewport, setViewport] = useState(() => ({
+    w: typeof window !== 'undefined' ? window.innerWidth : 1280,
+    h: typeof window !== 'undefined' ? window.innerHeight : 800,
+  }));
   const [dragOver, setDragOver] = useState(false);
   const [marquee, setMarquee] = useState<{
     x: number;
@@ -152,8 +156,17 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [booted, vfsVersion, settings.showDesktopIcons, settings.desktopShortcuts]);
 
-  // Collision-free slot allocation so new shortcuts/files never overlap existing icons
+  useEffect(() => {
+    const onResize = () => {
+      setViewport({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  // Collision-free slot allocation that reflows icons cleanly on viewport resize
   const effectivePositions = useMemo<Record<string, IconPos>>(() => {
+    void viewport;
     const map: Record<string, IconPos> = {};
     const occupied: IconPos[] = [];
     const overlaps = (a: IconPos, b: IconPos) =>
@@ -162,8 +175,10 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     for (const item of items) {
       if (positions[item.id]) {
         const clamped = clampPos(positions[item.id].x, positions[item.id].y);
-        map[item.id] = clamped;
-        occupied.push(clamped);
+        if (!occupied.some((o) => overlaps(o, clamped))) {
+          map[item.id] = clamped;
+          occupied.push(clamped);
+        }
       }
     }
 
@@ -171,7 +186,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
     for (const item of items) {
       if (map[item.id]) continue;
       let candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y);
-      while (slot < 120 && occupied.some((o) => overlaps(o, candidate))) {
+      while (slot < 160 && occupied.some((o) => overlaps(o, candidate))) {
         slot += 1;
         candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y);
       }
@@ -180,7 +195,7 @@ export function Desktop({ settings, vfsVersion, booted, onOpenLauncher }: Deskto
       slot += 1;
     }
     return map;
-  }, [items, positions]);
+  }, [items, positions, viewport]);
 
   const openItem = (item: DesktopItem) => {
     if (item.kind === 'trash') {

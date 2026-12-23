@@ -1,5 +1,17 @@
 import type { V86, V86Options } from 'v86';
 import type { TypedEventBus } from './eventBus';
+import {
+  ALPINE_VERSION,
+  APK_ERR_MARKER,
+  APK_OK_MARKER,
+  HOME_ROOT,
+  HOME_SUBDIRS,
+  buildBringUpNetworkCommand,
+  buildDisableNetworkCommand,
+  buildEnableNetworkCommand,
+  buildLinuxInitCommand,
+  normalizeRelayProbeUrl,
+} from './linuxCommands';
 import type { ProcessManager } from './processManager';
 import type { KernelEventMap } from './types';
 import { guessMimeType, type VirtualFileSystem } from './vfs';
@@ -7,6 +19,8 @@ import { guessMimeType, type VirtualFileSystem } from './vfs';
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
 export type LinuxDistro = 'alpine' | 'buildroot';
 export type LinuxNetworkState = 'offline' | 'connecting' | 'connected';
+export type ApkIndexState = 'idle' | 'updating' | 'ready' | 'error';
+export type RelayHealthState = 'unknown' | 'checking' | 'ok' | 'down';
 
 export interface LinuxNetworkPreset {
   id: string;
@@ -59,6 +73,9 @@ export interface LinuxVmSnapshot {
   eth0Ip: string | null;
   networkState: LinuxNetworkState;
   networkEnabled: boolean;
+  apkState: ApkIndexState;
+  relayHealth: RelayHealthState;
+  syncError: string | null;
 }
 
 interface Fs9pInode {
@@ -95,10 +112,7 @@ function loadSavedRelay(): string {
 }
 
 const MAX_SCROLLBACK_BYTES = 196608; // 192 KB ring buffer
-const HOME_ROOT = '/home/user';
-const HOME_SUBDIRS = ['Desktop', 'Documents', 'Downloads', 'Pictures'];
 
-const ALPINE_VERSION = 'v3.25';
 const ALPINE_ISO_SIZE = 53477376;
 
 const VM_PATHS = {
@@ -283,6 +297,9 @@ export class LinuxVmManager {
     eth0Ip: null,
     networkState: 'offline',
     networkEnabled: Boolean(loadSavedRelay()),
+    apkState: 'idle',
+    relayHealth: 'unknown',
+    syncError: null,
   };
 
   constructor(
@@ -326,7 +343,57 @@ export class LinuxVmManager {
     } catch {
       // Ignore storage access restrictions
     }
-    this.setState({ relayUrl, networkEnabled: Boolean(relayUrl), error: null });
+    this.setState({ relayUrl, networkEnabled: Boolean(relayUrl), relayHealth: 'unknown', error: null });
+  }
+
+  async checkRelayHealth(targetUrl?: string): Promise<boolean> {
+    const raw = targetUrl ?? this.state.relayUrl;
+    const probeUrl = normalizeRelayProbeUrl(raw);
+    if (!probeUrl || typeof WebSocket === 'undefined') {
+      this.setState({ relayHealth: raw === 'fetch' ? 'ok' : 'unknown' });
+      return raw === 'fetch';
+    }
+    this.setState({ relayHealth: 'checking' });
+    return new Promise<boolean>((resolve) => {
+      let settled = false;
+      let ws: WebSocket | null = null;
+      const finish = (ok: boolean) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        try {
+          ws?.close();
+        } catch {
+          // Ignore close errors
+        }
+        if ((targetUrl ?? this.state.relayUrl) === raw) {
+          this.setState({ relayHealth: ok ? 'ok' : 'down' });
+        }
+        resolve(ok);
+      };
+      const timer = window.setTimeout(() => finish(false), 4500);
+      try {
+        ws = new WebSocket(probeUrl);
+        ws.onopen = () => finish(true);
+        ws.onerror = () => finish(false);
+        ws.onclose = (evt) => {
+          if (!evt.wasClean && !settled) finish(false);
+        };
+      } catch {
+        finish(false);
+      }
+    });
+  }
+
+  switchToFallbackRelay(): string | null {
+    if (this.isRunning()) return null;
+    const current = this.state.relayUrl;
+    const fallback =
+      current === NETWORK_PRESETS[0].relayUrl
+        ? NETWORK_PRESETS[1].relayUrl
+        : NETWORK_PRESETS[0].relayUrl;
+    this.setRelayUrl(fallback);
+    return fallback;
   }
 
   setNetworkEnabled(enabled: boolean): void {
@@ -343,7 +410,7 @@ export class LinuxVmManager {
         this.setState({ relayUrl: '', networkEnabled: false, networkState: 'offline', eth0Ip: null });
       } else {
         if (this.emulator && this.state.shellReady && this.bootHadNet) {
-          this.emulator.serial0_send('ip link set eth0 down 2>/dev/null || true\n');
+          this.emulator.serial0_send(`${buildDisableNetworkCommand()}\n`);
         }
         this.setState({ networkEnabled: false, networkState: 'offline', eth0Ip: null });
         this.onNotify('Network disabled', 'Linux VM eth0 interface turned off.', 'info');
@@ -362,18 +429,12 @@ export class LinuxVmManager {
       return;
     }
     if (this.bootHadNet && this.emulator && this.state.shellReady) {
-      this.setState({ networkEnabled: true, networkState: 'connecting' });
-      const repoSetup =
-        this.state.distro === 'alpine'
-          ? `grep -q "alpinelinux.org" /etc/apk/repositories 2>/dev/null || printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories; `
-          : '';
-      this.emulator.serial0_send(
-        `${repoSetup}(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet${
-          this.state.distro === 'alpine'
-            ? ' && (ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 || apk update >/dev/null 2>&1)'
-            : ''
-        }) &\n`,
-      );
+      this.setState({
+        networkEnabled: true,
+        networkState: 'connecting',
+        apkState: this.state.distro === 'alpine' ? 'updating' : 'idle',
+      });
+      this.emulator.serial0_send(`${buildEnableNetworkCommand(this.state.distro, ALPINE_VERSION)}\n`);
       this.onNotify('Network enabled', 'Bringing Linux VM eth0 back online…', 'success');
     } else {
       this.setState({ relayUrl: relay, networkEnabled: true });
@@ -402,10 +463,18 @@ export class LinuxVmManager {
     this.serialTail = (this.serialTail + String.fromCharCode(byte)).slice(-280);
     const clean = stripAnsi(this.serialTail);
 
-    // Track eth0 IPv4 lease live from serial output
+    // Track eth0 IPv4 lease and apk index state live from serial output
     const ipMatch = /inet\s+(\d{1,3}(?:\.\d{1,3}){3})\//.exec(clean);
     if (ipMatch && ipMatch[1] !== '127.0.0.1' && ipMatch[1] !== this.state.eth0Ip) {
       this.setState({ eth0Ip: ipMatch[1], networkState: 'connected' });
+    }
+    if (
+      (clean.includes(APK_OK_MARKER) || /OK:\s+\d+\s+distinct packages/.test(clean)) &&
+      this.state.apkState !== 'ready'
+    ) {
+      this.setState({ apkState: 'ready' });
+    } else if (clean.includes(APK_ERR_MARKER) && this.state.apkState !== 'error') {
+      this.setState({ apkState: 'error' });
     }
 
     // 1. Auto-login on Alpine Linux live ISO (`localhost login:`)
@@ -422,35 +491,12 @@ export class LinuxVmManager {
       this.homeLinkSent = true;
       window.setTimeout(() => {
         if (!this.emulator || this.state.status !== 'running') return;
-        const cmds: string[] = [];
-
-        if (this.state.distro === 'alpine') {
-          cmds.push('modprobe virtio_net 9pnet_virtio 9p 2>/dev/null || true');
-          cmds.push('mkdir -p /mnt');
-          if (this.state.relayUrl) {
-            cmds.push(
-              `printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories`,
-            );
-          }
+        const hasRelay = Boolean(this.state.relayUrl);
+        if (this.state.distro === 'alpine' && hasRelay) {
+          this.setState({ networkState: 'connecting', apkState: 'updating' });
         }
-
-        cmds.push(
-          'grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt',
-        );
-        cmds.push(
-          `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
-        );
-        cmds.push(`cd /mnt${HOME_ROOT} && ls`);
-
-        // Keep background DHCP/apk job last so POSIX sh never receives "&;"
-        if (this.state.distro === 'alpine' && this.state.relayUrl) {
-          cmds.push(
-            '(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet && apk update >/dev/null 2>&1) &',
-          );
-          this.setState({ networkState: 'connecting' });
-        }
-
-        this.emulator.serial0_send(`${cmds.join('; ')}\n`);
+        const initCmd = buildLinuxInitCommand(this.state.distro, hasRelay, ALPINE_VERSION);
+        this.emulator.serial0_send(`${initCmd}\n`);
         this.setState({ shellReady: true });
         if (this.pendingCommands.length > 0) {
           const queued = [...this.pendingCommands];
@@ -528,6 +574,8 @@ export class LinuxVmManager {
       eth0Ip: null,
       networkState: relayUrl ? 'connecting' : 'offline',
       networkEnabled: Boolean(relayUrl),
+      apkState: 'idle',
+      syncError: null,
     });
     this.bootHadNet = Boolean(relayUrl);
 
@@ -780,6 +828,8 @@ export class LinuxVmManager {
       lastSyncAt: null,
       eth0Ip: null,
       networkState: 'offline',
+      apkState: 'idle',
+      syncError: null,
     });
   }
 
@@ -809,15 +859,12 @@ export class LinuxVmManager {
 
   bringUpNetwork(): void {
     if (!this.emulator || this.state.status !== 'running') return;
-    this.setState({ networkState: 'connecting', eth0Ip: null });
-    const repoSetup =
-      this.state.distro === 'alpine'
-        ? `grep -q "alpinelinux.org" /etc/apk/repositories 2>/dev/null || printf "http://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/main\\nhttp://dl-cdn.alpinelinux.org/alpine/${ALPINE_VERSION}/community\\n" > /etc/apk/repositories; `
-        : '';
-    const apkStep = this.state.distro === 'alpine' ? ' && apk update' : '';
-    this.emulator.serial0_send(
-      `${repoSetup}modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0${apkStep}\n`,
-    );
+    this.setState({
+      networkState: 'connecting',
+      eth0Ip: null,
+      apkState: this.state.distro === 'alpine' ? 'updating' : 'idle',
+    });
+    this.emulator.serial0_send(`${buildBringUpNetworkCommand(this.state.distro, ALPINE_VERSION)}\n`);
   }
 
   mountBridge(): void {
@@ -845,6 +892,7 @@ export class LinuxVmManager {
         .filter((n) => !n.path.startsWith(`${HOME_ROOT}/.trash`));
       const validFiles = new Set<string>();
       const validDirs = new Set<string>();
+      const failures: string[] = [];
 
       for (const node of nodes) {
         if (node.type === 'directory') {
@@ -860,7 +908,7 @@ export class LinuxVmManager {
           validFiles.add(node.path);
           count += 1;
         } catch {
-          // Skip files if parent creation failed
+          failures.push(node.name);
         }
       }
 
@@ -888,7 +936,14 @@ export class LinuxVmManager {
       const finalTree = collectGuestTree(fs9p, HOME_ROOT);
       this.knownGuestFiles = finalTree.files;
       this.knownGuestDirs = finalTree.dirs;
-      this.setState({ syncedFileCount: count, lastSyncAt: Date.now() });
+      this.setState({
+        syncedFileCount: count,
+        lastSyncAt: Date.now(),
+        syncError:
+          failures.length > 0
+            ? `${failures.length} file${failures.length === 1 ? '' : 's'} failed to sync (${failures.slice(0, 2).join(', ')})`
+            : null,
+      });
 
       if (!silent) {
         this.onNotify(
@@ -928,6 +983,7 @@ export class LinuxVmManager {
         }
       }
 
+      const pullFailures: string[] = [];
       for (const [path, sig] of nextTree.files.entries()) {
         const prevSig = this.knownGuestFiles.get(path);
         if (prevSig === sig) continue;
@@ -940,7 +996,7 @@ export class LinuxVmManager {
             changed += 1;
           }
         } catch {
-          // Ignore transient read errors while guest is writing
+          pullFailures.push(path.split('/').pop() || path);
         }
       }
 
@@ -970,10 +1026,14 @@ export class LinuxVmManager {
       this.knownGuestFiles = nextTree.files;
       this.knownGuestDirs = nextTree.dirs;
 
-      if (changed > 0 || !silent) {
+      if (changed > 0 || !silent || pullFailures.length > 0) {
         this.setState({
           syncedFileCount: nextTree.files.size,
           lastSyncAt: Date.now(),
+          syncError:
+            pullFailures.length > 0
+              ? `Pull failed for ${pullFailures.slice(0, 2).join(', ')}`
+              : null,
         });
       }
 

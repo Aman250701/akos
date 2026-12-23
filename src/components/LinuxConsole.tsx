@@ -3,6 +3,7 @@ import { FitAddon } from '@xterm/addon-fit';
 import { Terminal as XTerm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import {
+  Activity,
   ArrowDownToLine,
   ArrowUpFromLine,
   Cpu,
@@ -14,6 +15,7 @@ import {
 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { NETWORK_PRESETS, type LinuxDistro } from '../kernel/linuxVm';
+import { DiagnosticsModal } from './DiagnosticsModal';
 
 export function LinuxConsole() {
   const vm = useSyncExternalStore(
@@ -26,6 +28,7 @@ export function LinuxConsole() {
   const fitRef = useRef<FitAddon | null>(null);
   const isPresetRelay = NETWORK_PRESETS.some((p) => p.relayUrl === vm.relayUrl);
   const [useCustomRelay, setUseCustomRelay] = useState(!isPresetRelay && Boolean(vm.relayUrl));
+  const [showDiag, setShowDiag] = useState(false);
 
   useEffect(() => {
     void kernel.linux.checkAssets();
@@ -146,8 +149,39 @@ export function LinuxConsole() {
                   : 'eth0 · offline'}
             </span>
           )}
+          {isAlpine && vm.apkState !== 'idle' && (
+            <span
+              className={`pill pill--${
+                vm.apkState === 'ready'
+                  ? 'ok'
+                  : vm.apkState === 'updating'
+                    ? 'amber'
+                    : 'muted'
+              }`}
+              title="Alpine package index status"
+            >
+              {vm.apkState === 'ready'
+                ? 'apk ready'
+                : vm.apkState === 'updating'
+                  ? 'apk updating…'
+                  : 'apk error'}
+            </span>
+          )}
+          {vm.syncError && (
+            <span className="pill pill--amber" title={vm.syncError}>
+              Sync issue
+            </span>
+          )}
           {vm.progressText && <span className="linux-progress">{vm.progressText}</span>}
           <div className="explorer__spacer" />
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={() => setShowDiag(true)}
+            title="View system and VM diagnostics"
+          >
+            <Activity size={13} />
+          </button>
           {vm.relayUrl && (
             <button
               type="button"
@@ -318,6 +352,42 @@ export function LinuxConsole() {
                   aria-label="Custom relay URL"
                 />
               )}
+              <div className="linux-relay-actions">
+                {vm.relayUrl && vm.relayUrl !== 'fetch' && (
+                  <button
+                    type="button"
+                    className="tool-btn"
+                    onClick={() => void kernel.linux.checkRelayHealth()}
+                    disabled={vm.relayHealth === 'checking'}
+                  >
+                    <Wifi size={12} />
+                    <span>{vm.relayHealth === 'checking' ? 'Checking…' : 'Check Relay'}</span>
+                  </button>
+                )}
+                {vm.relayHealth === 'ok' && <span className="pill pill--ok">Relay reachable</span>}
+                {vm.relayHealth === 'down' && (
+                  <>
+                    <span className="pill pill--amber">Relay unreachable</span>
+                    <button
+                      type="button"
+                      className="tool-btn"
+                      onClick={() => {
+                        const next = kernel.linux.switchToFallbackRelay();
+                        if (next) {
+                          setUseCustomRelay(false);
+                          kernel.notify('Switched relay', `Using fallback ${next}`, 'info', 'terminal');
+                        }
+                      }}
+                    >
+                      Use Fallback
+                    </button>
+                  </>
+                )}
+              </div>
+              <p className="linux-limit-note">
+                Browser VM limits: outbound traffic uses WebSocket/Wisp relays (no raw ICMP ping),
+                and guest RAM is capped in-browser.
+              </p>
             </div>
 
             <div className="linux-grid">
@@ -350,10 +420,20 @@ export function LinuxConsole() {
                 <Cpu size={14} />
                 <span>Browse /mnt/linux</span>
               </button>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => setShowDiag(true)}
+              >
+                <Activity size={14} />
+                <span>Diagnostics</span>
+              </button>
             </div>
           </div>
         </div>
       )}
+
+      {showDiag && <DiagnosticsModal onClose={() => setShowDiag(false)} />}
     </div>
   );
 }

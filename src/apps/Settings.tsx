@@ -1,14 +1,17 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   Cpu,
   Download,
   HardDrive,
   Monitor,
   Palette,
   RotateCcw,
+  ShieldCheck,
   Upload,
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { DiagnosticsModal } from '../components/DiagnosticsModal';
 import { kernel } from '../kernel/kernel';
 import { ACCENTS, WALLPAPERS } from '../kernel/theme';
 import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
@@ -31,7 +34,64 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
   const [userDraft, setUserDraft] = useState(settings.username);
   const [hostDraft, setHostDraft] = useState(settings.hostname);
   const [confirmReset, setConfirmReset] = useState(false);
+  const [showDiag, setShowDiag] = useState(false);
+  const [storageInfo, setStorageInfo] = useState<{
+    usage: number | null;
+    quota: number | null;
+    persisted: boolean | null;
+  }>({ usage: null, quota: null, persisted: null });
   const importRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (section !== 'storage') return;
+    let cancelled = false;
+    const load = async () => {
+      if (typeof navigator === 'undefined' || !navigator.storage) return;
+      let usageBytes: number | null = null;
+      let quotaBytes: number | null = null;
+      let persisted: boolean | null = null;
+      try {
+        if (navigator.storage.estimate) {
+          const est = await navigator.storage.estimate();
+          usageBytes = typeof est.usage === 'number' ? est.usage : null;
+          quotaBytes = typeof est.quota === 'number' ? est.quota : null;
+        }
+        if (navigator.storage.persisted) {
+          persisted = await navigator.storage.persisted();
+        }
+      } catch {
+        // Ignore storage API errors
+      }
+      if (!cancelled) {
+        setStorageInfo({ usage: usageBytes, quota: quotaBytes, persisted });
+      }
+    };
+    void load();
+    return () => {
+      cancelled = true;
+    };
+  }, [section, vfsVersion]);
+
+  const requestPersistence = async () => {
+    if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
+      kernel.notify('Not supported', 'Browser does not expose StorageManager.persist().', 'warning', 'settings');
+      return;
+    }
+    try {
+      const granted = await navigator.storage.persist();
+      setStorageInfo((prev) => ({ ...prev, persisted: granted }));
+      kernel.notify(
+        granted ? 'Persistent storage granted' : 'Persistence not granted',
+        granted
+          ? 'Browser will protect AKOS IndexedDB data from automatic eviction.'
+          : 'Browser kept storage as best-effort (common in incognito/new profiles).',
+        granted ? 'success' : 'info',
+        'settings',
+      );
+    } catch (err) {
+      kernel.notify('Request failed', err instanceof Error ? err.message : String(err), 'error', 'settings');
+    }
+  };
 
   void vfsVersion;
   const usage = kernel.vfs.getUsage();
@@ -315,7 +375,32 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
               </div>
               <div className="perf-card__meta">
                 {usage.fileCount} files · {usage.dirCount} directories persisted in IndexedDB
+                {storageInfo.quota !== null && storageInfo.usage !== null
+                  ? ` · Browser origin: ${formatBytes(storageInfo.usage)} / ${formatBytes(storageInfo.quota)}`
+                  : ''}
               </div>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Storage Durability</div>
+                <div className="setting-row__desc">
+                  {storageInfo.persisted === true
+                    ? 'Persistent storage is granted — browser will not silently evict VFS data.'
+                    : storageInfo.persisted === false
+                      ? 'Currently best-effort. Request persistence so the browser protects your files.'
+                      : 'Check whether the browser protects IndexedDB from automatic eviction.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={storageInfo.persisted === true}
+                onClick={() => void requestPersistence()}
+              >
+                <ShieldCheck size={14} />
+                <span>{storageInfo.persisted === true ? 'Protected' : 'Protect Data'}</span>
+              </button>
             </div>
 
             <div className="setting-row">
@@ -398,6 +483,17 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
 
             <div className="setting-row">
               <div>
+                <div className="setting-row__title">System Diagnostics</div>
+                <div className="setting-row__desc">Inspect isolation, storage quota, relay health, and VM state.</div>
+              </div>
+              <button type="button" className="btn btn--ghost" onClick={() => setShowDiag(true)}>
+                <Activity size={14} />
+                <span>View Report</span>
+              </button>
+            </div>
+
+            <div className="setting-row">
+              <div>
                 <div className="setting-row__title">Replay Boot Sequence</div>
                 <div className="setting-row__desc">Re-run the kernel startup screen without losing files.</div>
               </div>
@@ -422,6 +518,8 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
           }}
         />
       )}
+
+      {showDiag && <DiagnosticsModal onClose={() => setShowDiag(false)} />}
     </div>
   );
 }

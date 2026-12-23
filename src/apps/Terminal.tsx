@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { Cpu, Terminal as TerminalIcon } from 'lucide-react';
+import { ArrowRight, Cpu, Terminal as TerminalIcon } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
+import { shouldDelegateToLinux } from '../kernel/linuxCommands';
 import { runShellCommand, tabComplete, type ShellOutputLine } from '../kernel/shell';
 import type { WindowState } from '../kernel/types';
 
@@ -20,6 +21,7 @@ interface Entry {
   prompt?: string;
   command?: string;
   lines: ShellOutputLine[];
+  linuxHandoff?: string;
 }
 
 function loadShellHistory(): string[] {
@@ -143,6 +145,11 @@ export function Terminal({ win }: TerminalProps) {
 
     if (cleared) return;
 
+    const linuxHandoff =
+      trimmed && shouldDelegateToLinux(trimmed) && output.some((l) => l.kind === 'error')
+        ? trimmed
+        : undefined;
+
     setEntries((prev) => [
       ...prev,
       {
@@ -150,6 +157,7 @@ export function Terminal({ win }: TerminalProps) {
         prompt: promptLabel,
         command: raw,
         lines: output,
+        linuxHandoff,
       },
     ]);
   };
@@ -256,7 +264,7 @@ export function Terminal({ win }: TerminalProps) {
           onClick={() => setTab('shell')}
         >
           <TerminalIcon size={13} />
-          <span>akos-sh</span>
+          <span>Quick Shell</span>
         </button>
         <button
           type="button"
@@ -264,7 +272,7 @@ export function Terminal({ win }: TerminalProps) {
           onClick={() => setTab('linux')}
         >
           <Cpu size={13} />
-          <span>Linux VM (v86)</span>
+          <span>{vm.distro === 'alpine' ? 'Alpine Linux' : 'Buildroot Linux'}</span>
           <span
             className={`pill ${
               vm.status === 'running'
@@ -303,6 +311,20 @@ export function Terminal({ win }: TerminalProps) {
                   {line.text || '\u00a0'}
                 </div>
               ))}
+              {entry.linuxHandoff && (
+                <button
+                  type="button"
+                  className="term__handoff"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setTab('linux');
+                    kernel.linux.runCommand(entry.linuxHandoff!);
+                  }}
+                >
+                  <span>Run &ldquo;{entry.linuxHandoff}&rdquo; in {vm.distro === 'alpine' ? 'Alpine Linux' : 'Linux VM'}</span>
+                  <ArrowRight size={12} />
+                </button>
+              )}
             </div>
           ))}
 

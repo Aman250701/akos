@@ -41,13 +41,108 @@ export interface LocalMountInfo {
   rootPath: string;
 }
 
+const HANDLE_DB_NAME = 'akos_local_mount_v1';
+const HANDLE_STORE = 'handles';
+const ROOT_KEY = 'root';
+
 let mountedRoot: { name: string; handle: LocalDirHandle } | null = null;
+let pendingHandle: LocalDirHandle | null = null;
+let pendingLoadStarted = false;
 const dirHandles = new Map<string, LocalDirHandle>();
 const fileHandles = new Map<string, LocalFileHandle>();
 const listeners = new Set<() => void>();
 
 function emitChange(): void {
   for (const cb of listeners) cb();
+}
+
+function openHandleDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    if (typeof indexedDB === 'undefined') {
+      reject(new Error('IndexedDB unavailable'));
+      return;
+    }
+    const req = indexedDB.open(HANDLE_DB_NAME, 1);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(HANDLE_STORE)) {
+        req.result.createObjectStore(HANDLE_STORE);
+      }
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error ?? new Error('Failed to open handle DB'));
+  });
+}
+
+async function saveRootHandle(handle: LocalDirHandle | null): Promise<void> {
+  try {
+    const db = await openHandleDb();
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(HANDLE_STORE, 'readwrite');
+      const store = tx.objectStore(HANDLE_STORE);
+      if (handle) store.put(handle, ROOT_KEY);
+      else store.delete(ROOT_KEY);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+    db.close();
+  } catch {
+    // Ignore storage failures (private mode / unsupported structured clone)
+  }
+}
+
+async function loadSavedRootHandle(): Promise<LocalDirHandle | null> {
+  try {
+    const db = await openHandleDb();
+    const handle = await new Promise<LocalDirHandle | null>((resolve, reject) => {
+      const tx = db.transaction(HANDLE_STORE, 'readonly');
+      const req = tx.objectStore(HANDLE_STORE).get(ROOT_KEY);
+      req.onsuccess = () => resolve((req.result as LocalDirHandle | undefined) ?? null);
+      req.onerror = () => reject(req.error);
+    });
+    db.close();
+    return handle;
+  } catch {
+    return null;
+  }
+}
+
+export async function preloadPendingLocalFolder(): Promise<void> {
+  if (pendingLoadStarted || mountedRoot || !isLocalMountSupported()) return;
+  pendingLoadStarted = true;
+  const saved = await loadSavedRootHandle();
+  if (saved && !mountedRoot) {
+    pendingHandle = saved;
+    emitChange();
+  }
+}
+
+export function getPendingLocalFolderName(): string | null {
+  if (mountedRoot || !pendingHandle) return null;
+  return pendingHandle.name;
+}
+
+export async function reconnectLocalFolder(): Promise<LocalMountInfo | null> {
+  if (!pendingHandle) return null;
+  const handle = pendingHandle;
+  if (handle.queryPermission && handle.requestPermission) {
+    let state = await handle.queryPermission({ mode: 'readwrite' });
+    if (state !== 'granted') {
+      state = await handle.requestPermission({ mode: 'readwrite' });
+    }
+    if (state !== 'granted') {
+      const readState = await handle.requestPermission({ mode: 'read' });
+      if (readState !== 'granted') {
+        throw new Error('Permission to access the previous folder was denied.');
+      }
+    }
+  }
+  dirHandles.clear();
+  fileHandles.clear();
+  mountedRoot = { name: handle.name, handle };
+  pendingHandle = null;
+  dirHandles.set(LOCAL_ROOT_PATH, handle);
+  emitChange();
+  return getLocalMountInfo();
 }
 
 export function subscribeLocalMount(cb: () => void): () => void {
@@ -117,15 +212,19 @@ export async function mountLocalFolder(): Promise<LocalMountInfo | null> {
   dirHandles.clear();
   fileHandles.clear();
   mountedRoot = { name: handle.name, handle };
+  pendingHandle = null;
   dirHandles.set(LOCAL_ROOT_PATH, handle);
+  void saveRootHandle(handle);
   emitChange();
   return getLocalMountInfo();
 }
 
 export function unmountLocalFolder(): void {
   mountedRoot = null;
+  pendingHandle = null;
   dirHandles.clear();
   fileHandles.clear();
+  void saveRootHandle(null);
   emitChange();
 }
 

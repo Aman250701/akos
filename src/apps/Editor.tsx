@@ -19,6 +19,7 @@ import {
   X,
 } from 'lucide-react';
 import { CodeMirrorEditor, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
+import { ConfirmModal } from '../components/ConfirmModal';
 import { kernel } from '../kernel/kernel';
 import {
   basenameLocalPath,
@@ -304,6 +305,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     }
   });
   const [lastAutosaved, setLastAutosaved] = useState<string | null>(null);
+  const [confirmCloseTabId, setConfirmCloseTabId] = useState<string | null>(null);
   const [showOpen, setShowOpen] = useState(false);
   const [showSaveAs, setShowSaveAs] = useState(false);
   const [saveAsInput, setSaveAsInput] = useState(
@@ -362,6 +364,18 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   useEffect(() => {
     kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${activeName} — Notes & Code`);
   }, [activeName, isDirty, win.id]);
+
+  // Warn before unloading browser tab when any buffer has unsaved changes
+  const anyDirty = tabs.some((t) => t.content !== t.savedContent);
+  useEffect(() => {
+    if (!anyDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [anyDirty]);
 
   // Persist autosave preference
   const toggleAutosave = () => {
@@ -483,7 +497,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
     setActiveId(next.id);
   };
 
-  const closeTab = (id: string) => {
+  const forceCloseTab = (id: string) => {
     setTabs((prev) => {
       if (prev.length === 1) {
         const blank = makeTab(null);
@@ -496,6 +510,15 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       }
       return next;
     });
+  };
+
+  const closeTab = (id: string) => {
+    const target = tabs.find((t) => t.id === id);
+    if (target && target.content !== target.savedContent) {
+      setConfirmCloseTabId(id);
+      return;
+    }
+    forceCloseTab(id);
   };
 
   const runInLinux = async () => {
@@ -820,6 +843,28 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           Ln {linesCount} · {wordsCount} words · {content.length} chars · CodeMirror 6
         </span>
       </footer>
+
+      {confirmCloseTabId && (() => {
+        const closing = tabs.find((t) => t.id === confirmCloseTabId);
+        const closingName = closing?.filePath
+          ? isLocalPath(closing.filePath)
+            ? basenameLocalPath(closing.filePath)
+            : basename(closing.filePath)
+          : 'Untitled';
+        return (
+          <ConfirmModal
+            title={`Discard changes in ${closingName}?`}
+            body="This tab has unsaved edits. Closing it now will discard those changes."
+            confirmLabel="Discard & Close"
+            onCancel={() => setConfirmCloseTabId(null)}
+            onConfirm={() => {
+              const targetId = confirmCloseTabId;
+              setConfirmCloseTabId(null);
+              forceCloseTab(targetId);
+            }}
+          />
+        );
+      })()}
     </div>
   );
 }
