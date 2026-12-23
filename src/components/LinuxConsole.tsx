@@ -17,7 +17,7 @@ import { kernel } from '../kernel/kernel';
 import { NETWORK_PRESETS } from '../kernel/linuxVm';
 import { DiagnosticsModal } from './DiagnosticsModal';
 
-export function LinuxConsole() {
+export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
   const vm = useSyncExternalStore(
     kernel.linux.subscribe,
     kernel.linux.getSnapshot,
@@ -45,8 +45,8 @@ export function LinuxConsole() {
 
     const term = new XTerm({
       cursorBlink: true,
-      fontSize: 12.5,
-      lineHeight: 1.28,
+      fontSize,
+      lineHeight: 1.3,
       fontFamily: "'Cascadia Code', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace",
       theme: {
         background: '#060a12',
@@ -106,7 +106,19 @@ export function LinuxConsole() {
       termRef.current = null;
       fitRef.current = null;
     };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active]);
+
+  useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    term.options.fontSize = fontSize;
+    try {
+      fitRef.current?.fit();
+    } catch {
+      // Container may not be visible
+    }
+  }, [fontSize]);
 
   const sabOk = typeof SharedArrayBuffer !== 'undefined';
   const coiOk = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;

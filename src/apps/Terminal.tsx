@@ -1,5 +1,13 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { ArrowRight, Cpu, Terminal as TerminalIcon } from 'lucide-react';
+import {
+  ArrowRight,
+  ClipboardPaste,
+  Copy,
+  Cpu,
+  Plus,
+  Terminal as TerminalIcon,
+  X,
+} from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { shouldDelegateToLinux } from '../kernel/linuxCommands';
 import { runShellCommand, tabComplete, type ShellOutputLine } from '../kernel/shell';
@@ -10,6 +18,7 @@ const LinuxConsole = lazy(() =>
 );
 
 const HISTORY_PATH = '/etc/akos/shell-history.json';
+const FONT_SIZE_KEY = 'akos_term_font_size';
 const MAX_HISTORY = 200;
 
 interface TerminalProps {
@@ -22,6 +31,42 @@ interface Entry {
   command?: string;
   lines: ShellOutputLine[];
   linuxHandoff?: string;
+}
+
+interface ShellSession {
+  id: string;
+  label: string;
+  cwd: string;
+  env: Record<string, string>;
+  input: string;
+  histCursor: number;
+  entries: Entry[];
+}
+
+function makeWelcomeEntries(): Entry[] {
+  return [
+    {
+      id: 0,
+      lines: [
+        { kind: 'accent', text: 'Quick Shell (akos-sh) — Simulated Browser VFS Shell' },
+        {
+          kind: 'muted',
+          text: "Fast file & window commands. Switch to 'Alpine Linux' tab for real apk / git / python3 / gcc.",
+        },
+        { kind: 'text', text: '' },
+      ],
+    },
+  ];
+}
+
+function loadFontSize(): number {
+  try {
+    const raw = Number(window.localStorage.getItem(FONT_SIZE_KEY));
+    if (Number.isFinite(raw) && raw >= 10 && raw <= 18) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 12.5;
 }
 
 function loadShellHistory(): string[] {
@@ -42,47 +87,85 @@ export function Terminal({ win }: TerminalProps) {
     kernel.linux.getSnapshot,
   );
   const home = '/home/user';
-  const [tab, setTab] = useState<'shell' | 'linux'>(win.launchArgs?.tab ?? 'shell');
-  const [cwd, setCwd] = useState(win.launchArgs?.cwd ?? home);
-  const [env, setEnv] = useState<Record<string, string>>({
-    USER: settings.username,
-    HOME: home,
-    SHELL: '/bin/akos-sh',
-    TERM: 'akos-256color',
-    HOST: settings.hostname,
+  const sessionSeqRef = useRef(2);
+  const entryIdRef = useRef(1);
+
+  const createSession = (num: number, initialCwd: string): ShellSession => ({
+    id: `sh-${num}-${Date.now()}`,
+    label: `Shell ${num}`,
+    cwd: initialCwd,
+    env: {
+      USER: settings.username,
+      HOME: home,
+      SHELL: '/bin/akos-sh',
+      TERM: 'akos-256color',
+      HOST: settings.hostname,
+    },
+    input: '',
+    histCursor: -1,
+    entries: makeWelcomeEntries(),
   });
-  const [input, setInput] = useState('');
+
+  const [sessions, setSessions] = useState<ShellSession[]>(() => [
+    createSession(1, win.launchArgs?.cwd ?? home),
+  ]);
+  const [activeMode, setActiveMode] = useState<'shell' | 'linux'>(win.launchArgs?.tab ?? 'shell');
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0].id);
+  const [fontSize, setFontSize] = useState<number>(() => loadFontSize());
   const [history, setHistory] = useState<string[]>(() => loadShellHistory());
-  const [histCursor, setHistCursor] = useState(-1);
   const [reverseSearch, setReverseSearch] = useState<string | null>(null);
   const [reverseMatchIdx, setReverseMatchIdx] = useState(0);
-  const [entries, setEntries] = useState<Entry[]>([
-    {
-      id: 0,
-      lines: [
-        { kind: 'accent', text: 'AKOS Shell v0.1.0 — Hybrid Browser Microkernel' },
-        {
-          kind: 'muted',
-          text: "Type 'help' for commands, Ctrl+R to search history, or open 'Alpine Linux' for the full Linux VM.",
-        },
-        { kind: 'text', text: '' },
-      ],
-    },
-  ]);
 
-  const entryIdRef = useRef(1);
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
+
+  const updateSession = (id: string, updater: (s: ShellSession) => ShellSession) => {
+    setSessions((prev) => prev.map((s) => (s.id === id ? updater(s) : s)));
+  };
+
   useEffect(() => {
     if (win.launchArgs?.tab) {
-      setTab(win.launchArgs.tab);
+      setActiveMode(win.launchArgs.tab);
     }
   }, [win.launchArgs?.tab]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
-  }, [entries]);
+  }, [activeSession.entries, activeSessionId]);
+
+  const changeFontSize = (delta: number) => {
+    setFontSize((prev) => {
+      const next = Math.max(10, Math.min(18, prev + delta));
+      try {
+        window.localStorage.setItem(FONT_SIZE_KEY, String(next));
+      } catch {
+        // Ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const addShellSession = () => {
+    const num = sessionSeqRef.current++;
+    const next = createSession(num, activeSession.cwd);
+    setSessions((prev) => [...prev, next]);
+    setActiveSessionId(next.id);
+    setActiveMode('shell');
+    setReverseSearch(null);
+  };
+
+  const closeShellSession = (id: string) => {
+    setSessions((prev) => {
+      if (prev.length <= 1) return prev;
+      const next = prev.filter((s) => s.id !== id);
+      if (activeSessionId === id) {
+        setActiveSessionId(next[next.length - 1].id);
+      }
+      return next;
+    });
+  };
 
   const reverseMatches = useMemo(() => {
     if (reverseSearch === null) return [];
@@ -106,19 +189,21 @@ export function Terminal({ win }: TerminalProps) {
     void kernel.vfs.writeFile(HISTORY_PATH, JSON.stringify(trimmed), { silent: true });
   };
 
-  const displayCwd = cwd.startsWith(home) ? '~' + cwd.slice(home.length) : cwd;
+  const displayCwd = activeSession.cwd.startsWith(home)
+    ? '~' + activeSession.cwd.slice(home.length)
+    : activeSession.cwd;
   const promptLabel = `${settings.username}@${settings.hostname}:${displayCwd}$`;
 
   const submitCommand = async (raw: string) => {
+    const sid = activeSession.id;
     const trimmed = raw.trim();
     const nextHist = trimmed ? [...history, trimmed].slice(-MAX_HISTORY) : history;
     if (trimmed) {
       setHistory(nextHist);
       persistHistory(nextHist);
     }
-    setHistCursor(-1);
     setReverseSearch(null);
-    setInput('');
+    updateSession(sid, (s) => ({ ...s, input: '', histCursor: -1 }));
 
     let cleared = false;
     const output = await runShellCommand(raw, {
@@ -131,14 +216,14 @@ export function Terminal({ win }: TerminalProps) {
       openPath: (path) => kernel.openPath(path),
       killPid: (pid) => kernel.killPid(pid),
       reboot: () => kernel.replayBoot(),
-      cwd,
-      setCwd: (next) => setCwd(next),
-      env,
-      setEnv: (k, v) => setEnv((prev) => ({ ...prev, [k]: v })),
+      cwd: activeSession.cwd,
+      setCwd: (next) => updateSession(sid, (s) => ({ ...s, cwd: next })),
+      env: activeSession.env,
+      setEnv: (k, v) => updateSession(sid, (s) => ({ ...s, env: { ...s.env, [k]: v } })),
       history: nextHist,
       clearScreen: () => {
         cleared = true;
-        setEntries([]);
+        updateSession(sid, (s) => ({ ...s, entries: [] }));
       },
       closeTerminal: () => kernel.closeWindow(win.id),
     });
@@ -150,16 +235,49 @@ export function Terminal({ win }: TerminalProps) {
         ? trimmed
         : undefined;
 
-    setEntries((prev) => [
-      ...prev,
-      {
-        id: entryIdRef.current++,
-        prompt: promptLabel,
-        command: raw,
-        lines: output,
-        linuxHandoff,
-      },
-    ]);
+    updateSession(sid, (s) => ({
+      ...s,
+      entries: [
+        ...s.entries,
+        {
+          id: entryIdRef.current++,
+          prompt: promptLabel,
+          command: raw,
+          lines: output,
+          linuxHandoff,
+        },
+      ],
+    }));
+  };
+
+  const copySelectionOrLast = async () => {
+    try {
+      const sel = window.getSelection()?.toString();
+      if (sel) {
+        await navigator.clipboard.writeText(sel);
+        kernel.notify('Copied selection', 'Copied terminal text to clipboard.', 'success', 'terminal');
+        return;
+      }
+      const last = activeSession.entries[activeSession.entries.length - 1];
+      if (last && last.lines.length > 0) {
+        await navigator.clipboard.writeText(last.lines.map((l) => l.text).join('\n'));
+        kernel.notify('Copied output', 'Copied last command output.', 'success', 'terminal');
+      }
+    } catch {
+      kernel.notify('Copy failed', 'Clipboard access denied.', 'warning', 'terminal');
+    }
+  };
+
+  const pasteIntoShell = async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (!txt) return;
+      const singleLine = txt.replace(/\r?\n/g, ' ');
+      updateSession(activeSession.id, (s) => ({ ...s, input: s.input + singleLine }));
+      inputRef.current?.focus();
+    } catch {
+      kernel.notify('Paste failed', 'Clipboard access denied.', 'warning', 'terminal');
+    }
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
@@ -186,7 +304,9 @@ export function Terminal({ win }: TerminalProps) {
         if (chosen) void submitCommand(chosen);
       } else if (e.key === 'Tab') {
         e.preventDefault();
-        if (activeReverseMatch) setInput(activeReverseMatch);
+        if (activeReverseMatch) {
+          updateSession(activeSession.id, (s) => ({ ...s, input: activeReverseMatch }));
+        }
         setReverseSearch(null);
       } else if (e.key === 'Backspace') {
         e.preventDefault();
@@ -202,74 +322,122 @@ export function Terminal({ win }: TerminalProps) {
 
     if (e.key === 'Enter') {
       e.preventDefault();
-      void submitCommand(input);
+      void submitCommand(activeSession.input);
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       if (history.length === 0) return;
-      const next = histCursor === -1 ? history.length - 1 : Math.max(0, histCursor - 1);
-      setHistCursor(next);
-      setInput(history[next] ?? '');
+      const next =
+        activeSession.histCursor === -1
+          ? history.length - 1
+          : Math.max(0, activeSession.histCursor - 1);
+      updateSession(activeSession.id, (s) => ({
+        ...s,
+        histCursor: next,
+        input: history[next] ?? '',
+      }));
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      if (histCursor === -1) return;
-      const next = histCursor + 1;
+      if (activeSession.histCursor === -1) return;
+      const next = activeSession.histCursor + 1;
       if (next >= history.length) {
-        setHistCursor(-1);
-        setInput('');
+        updateSession(activeSession.id, (s) => ({ ...s, histCursor: -1, input: '' }));
       } else {
-        setHistCursor(next);
-        setInput(history[next] ?? '');
+        updateSession(activeSession.id, (s) => ({
+          ...s,
+          histCursor: next,
+          input: history[next] ?? '',
+        }));
       }
     } else if (e.key === 'Tab') {
       e.preventDefault();
-      const matches = tabComplete(input, cwd, kernel.vfs, home);
+      const matches = tabComplete(activeSession.input, activeSession.cwd, kernel.vfs, home);
       if (matches.length === 1) {
-        const parts = input.split(/\s+/);
-        if (input.endsWith(' ')) {
-          setInput(input + matches[0]);
-        } else {
-          parts[parts.length - 1] = matches[0];
-          setInput(parts.join(' '));
-        }
+        const parts = activeSession.input.split(/\s+/);
+        const completed = activeSession.input.endsWith(' ')
+          ? activeSession.input + matches[0]
+          : (() => {
+              parts[parts.length - 1] = matches[0];
+              return parts.join(' ');
+            })();
+        updateSession(activeSession.id, (s) => ({ ...s, input: completed }));
       } else if (matches.length > 1) {
-        setEntries((prev) => [
-          ...prev,
-          {
-            id: entryIdRef.current++,
-            prompt: promptLabel,
-            command: input,
-            lines: [{ kind: 'muted', text: matches.join('  ') }],
-          },
-        ]);
+        updateSession(activeSession.id, (s) => ({
+          ...s,
+          entries: [
+            ...s.entries,
+            {
+              id: entryIdRef.current++,
+              prompt: promptLabel,
+              command: s.input,
+              lines: [{ kind: 'muted', text: matches.join('  ') }],
+            },
+          ],
+        }));
       }
     } else if (e.ctrlKey && e.key.toLowerCase() === 'l') {
       e.preventDefault();
-      setEntries([]);
+      updateSession(activeSession.id, (s) => ({ ...s, entries: [] }));
     } else if (e.ctrlKey && e.key.toLowerCase() === 'c') {
       e.preventDefault();
-      setEntries((prev) => [
-        ...prev,
-        { id: entryIdRef.current++, prompt: promptLabel, command: `${input}^C`, lines: [] },
-      ]);
-      setInput('');
+      updateSession(activeSession.id, (s) => ({
+        ...s,
+        entries: [
+          ...s.entries,
+          { id: entryIdRef.current++, prompt: promptLabel, command: `${s.input}^C`, lines: [] },
+        ],
+        input: '',
+      }));
     }
   };
 
   return (
     <div className="term">
       <div className="term__tabs">
+        {sessions.map((s) => (
+          <div
+            key={s.id}
+            className={`term__tab ${activeMode === 'shell' && activeSession.id === s.id ? 'term__tab--active' : ''}`}
+          >
+            <button
+              type="button"
+              className="term__tab-btn"
+              onClick={() => {
+                setActiveMode('shell');
+                setActiveSessionId(s.id);
+              }}
+              title="Quick Shell (simulated browser VFS shell)"
+            >
+              <TerminalIcon size={13} />
+              <span>{sessions.length > 1 ? s.label : 'Quick Shell'}</span>
+              <span className="pill pill--muted">vfs</span>
+            </button>
+            {sessions.length > 1 && (
+              <button
+                type="button"
+                className="term__tab-close"
+                onClick={() => closeShellSession(s.id)}
+                aria-label={`Close ${s.label}`}
+              >
+                <X size={11} />
+              </button>
+            )}
+          </div>
+        ))}
         <button
           type="button"
-          className={`term__tab ${tab === 'shell' ? 'term__tab--active' : ''}`}
-          onClick={() => setTab('shell')}
+          className="term__icon-action"
+          onClick={addShellSession}
+          title="New Quick Shell tab"
+          aria-label="New Quick Shell tab"
         >
-          <TerminalIcon size={13} />
-          <span>Quick Shell</span>
+          <Plus size={13} />
         </button>
+
         <button
           type="button"
-          className={`term__tab ${tab === 'linux' ? 'term__tab--active' : ''}`}
-          onClick={() => setTab('linux')}
+          className={`term__tab term__tab-btn ${activeMode === 'linux' ? 'term__tab--active' : ''}`}
+          onClick={() => setActiveMode('linux')}
+          title="Real Alpine Linux 3.25 x86 VM running via v86 WebAssembly"
         >
           <Cpu size={13} />
           <span>Alpine Linux</span>
@@ -283,20 +451,67 @@ export function Terminal({ win }: TerminalProps) {
             }`}
           >
             {vm.status === 'running'
-              ? 'live'
+              ? 'live vm'
               : vm.status === 'booting'
                 ? 'booting'
-                : '3.25'}
+                : 'vm 3.25'}
           </span>
         </button>
+
+        <div className="explorer__spacer" />
+
+        <div className="term__tools">
+          <button
+            type="button"
+            className="term__icon-action"
+            onClick={() => changeFontSize(-1)}
+            title="Decrease font size"
+            aria-label="Decrease terminal font size"
+          >
+            A-
+          </button>
+          <span className="term__font-val mono">{fontSize}px</span>
+          <button
+            type="button"
+            className="term__icon-action"
+            onClick={() => changeFontSize(1)}
+            title="Increase font size"
+            aria-label="Increase terminal font size"
+          >
+            A+
+          </button>
+          {activeMode === 'shell' && (
+            <>
+              <button
+                type="button"
+                className="term__icon-action"
+                onClick={() => void copySelectionOrLast()}
+                title="Copy selection or last command output"
+                aria-label="Copy output"
+              >
+                <Copy size={12} />
+              </button>
+              <button
+                type="button"
+                className="term__icon-action"
+                onClick={() => void pasteIntoShell()}
+                title="Paste from clipboard"
+                aria-label="Paste into shell"
+              >
+                <ClipboardPaste size={12} />
+              </button>
+            </>
+          )}
+        </div>
       </div>
 
-      {tab === 'shell' ? (
+      {activeMode === 'shell' ? (
         <div
           className="term__viewport"
+          style={{ fontSize: `${fontSize}px` }}
           onClick={() => inputRef.current?.focus()}
         >
-          {entries.map((entry) => (
+          {activeSession.entries.map((entry) => (
             <div key={entry.id} className="term__entry">
               {entry.prompt !== undefined && (
                 <div className="term__cmd-row">
@@ -315,7 +530,7 @@ export function Terminal({ win }: TerminalProps) {
                   className="term__handoff"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setTab('linux');
+                    setActiveMode('linux');
                     kernel.linux.runCommand(entry.linuxHandoff!);
                   }}
                 >
@@ -336,9 +551,12 @@ export function Terminal({ win }: TerminalProps) {
               ref={inputRef}
               type="text"
               className="term__input"
-              value={reverseSearch !== null ? activeReverseMatch : input}
+              style={{ fontSize: `${fontSize}px` }}
+              value={reverseSearch !== null ? activeReverseMatch : activeSession.input}
               onChange={(e) => {
-                if (reverseSearch === null) setInput(e.target.value);
+                if (reverseSearch === null) {
+                  updateSession(activeSession.id, (s) => ({ ...s, input: e.target.value }));
+                }
               }}
               onKeyDown={handleKeyDown}
               autoFocus
@@ -359,7 +577,7 @@ export function Terminal({ win }: TerminalProps) {
             </div>
           }
         >
-          <LinuxConsole />
+          <LinuxConsole fontSize={fontSize} />
         </Suspense>
       )}
     </div>
