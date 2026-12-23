@@ -105,7 +105,7 @@ export function AppStore({ vfsVersion }: { vfsVersion: number }) {
   const runApkInstall = (pkgName: string) => {
     const clean = pkgName.trim().replace(/[^a-zA-Z0-9_.+-]/g, '');
     if (!clean) return;
-    const cmd = `ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 || apk update; apk add ${clean}`;
+    const cmd = `(ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 || apk update) && apk add ${clean}`;
     kernel.openApp('terminal', { tab: 'linux' });
     kernel.linux.runCommand(cmd);
     kernel.notify(

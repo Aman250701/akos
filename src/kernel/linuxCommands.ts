@@ -95,12 +95,15 @@ export function buildLinuxInitCommand(
   return cmds.join('; ');
 }
 
+const APK_OK_ECHO = 'printf "AKOS_APK""_OK\\n"';
+const APK_ERR_ECHO = 'printf "AKOS_APK""_ERR\\n"';
+
 export function buildBringUpNetworkCommand(alpineVersion = ALPINE_VERSION): string {
-  return `${buildRepoEnsureCommand(alpineVersion)}; modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0 && (apk update && echo ${APK_OK_MARKER} || echo ${APK_ERR_MARKER})`;
+  return `${buildRepoEnsureCommand(alpineVersion)}; modprobe virtio_net 2>/dev/null || true; ip link set eth0 up; udhcpc -i eth0 -t 5 -T 2 -n && ip -4 addr show eth0 && (apk update && ${APK_OK_ECHO} || ${APK_ERR_ECHO})`;
 }
 
 export function buildEnableNetworkCommand(alpineVersion = ALPINE_VERSION): string {
-  return `${buildRepoEnsureCommand(alpineVersion)}; (ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet && (ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 && echo ${APK_OK_MARKER} || (apk update >/dev/null 2>&1 && echo ${APK_OK_MARKER} || echo ${APK_ERR_MARKER}))) &`;
+  return `${buildRepoEnsureCommand(alpineVersion)}; (ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet && (ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 && ${APK_OK_ECHO} || (apk update >/dev/null 2>&1 && ${APK_OK_ECHO} || ${APK_ERR_ECHO}))) &`;
 }
 
 export function buildDisableNetworkCommand(): string {

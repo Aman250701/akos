@@ -35,13 +35,16 @@ describe('linuxCommands', () => {
     expect(cmd).toContain('cd /mnt/home/user && ls');
   });
 
-  it('builds valid network bring-up, enable, and disable commands', () => {
+  it('builds valid network bring-up, enable, and disable commands without raw marker echoes', () => {
     const up = buildBringUpNetworkCommand();
     expect(up).not.toContain('&;');
     expect(up).toContain('/etc/apk/repositories');
     expect(up).toContain('apk update');
-    expect(up).toContain(APK_OK_MARKER);
-    expect(up).toContain(APK_ERR_MARKER);
+    // Split marker prevents serial ttyS0 command echo from triggering false status pills
+    expect(up).not.toContain(APK_OK_MARKER);
+    expect(up).not.toContain(APK_ERR_MARKER);
+    expect(up).toContain('"AKOS_APK""_OK\\n"');
+    expect(up).toContain('"AKOS_APK""_ERR\\n"');
 
     const en = buildEnableNetworkCommand();
     expect(en).not.toContain('&;');

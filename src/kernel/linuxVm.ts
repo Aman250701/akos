@@ -522,12 +522,14 @@ export class LinuxVmManager {
     ) {
       this.setState({ eth0Ip: ipMatch[1], networkState: 'connected' });
     }
+    const apkOkRe = new RegExp(`(?:^|\\r?\\n)${APK_OK_MARKER}(?:\\r?\\n|$)`);
+    const apkErrRe = new RegExp(`(?:^|\\r?\\n)${APK_ERR_MARKER}(?:\\r?\\n|$)`);
     if (
-      (clean.includes(APK_OK_MARKER) || /OK:\s+\d+\s+distinct packages/.test(clean)) &&
+      (apkOkRe.test(clean) || /OK:\s+\d+\s+distinct packages/.test(clean)) &&
       this.state.apkState !== 'ready'
     ) {
       this.setState({ apkState: 'ready' });
-    } else if (clean.includes(APK_ERR_MARKER) && this.state.apkState !== 'error') {
+    } else if (apkErrRe.test(clean) && this.state.apkState !== 'error') {
       this.setState({ apkState: 'error' });
     }
 
