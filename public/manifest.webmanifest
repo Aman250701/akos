@@ -1,0 +1,20 @@
+{
+  "name": "AKOS — Browser Operating System",
+  "short_name": "AKOS",
+  "description": "A hybrid browser-based operating system with persistent VFS, CodeMirror 6, and Alpine Linux 3.25 via v86 WebAssembly.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0b1120",
+  "background_color": "#070b14",
+  "icons": [
+    {
+      "src": "/icons/akos-icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ],
+  "categories": ["productivity", "developer", "utilities"]
+}
