@@ -2,17 +2,27 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import { Activity, HardDrive, ListTree, Square } from 'lucide-react';
 import { useProcVersion } from '../kernel/hooks';
 import { kernel } from '../kernel/kernel';
-import { formatUptime, readBrowserHeapMemory, readStorageStats, type StorageStats } from '../kernel/systemInfo';
+import {
+  createMainThreadCpuSampler,
+  formatUptime,
+  readBrowserHeapMemory,
+  readStorageStats,
+  type StorageStats,
+} from '../kernel/systemInfo';
 import { formatBytes } from '../kernel/vfs';
 
 interface TaskManagerProps {
   vfsVersion: number;
+  initialSection?: string;
 }
 
-export function TaskManager({ vfsVersion }: TaskManagerProps) {
+export function TaskManager({ vfsVersion, initialSection }: TaskManagerProps) {
   const procVersion = useProcVersion();
-  const [tab, setTab] = useState<'processes' | 'status' | 'mounts'>('processes');
+  const [tab, setTab] = useState<'processes' | 'status' | 'mounts'>(() =>
+    initialSection === 'status' || initialSection === 'mounts' ? initialSection : 'processes',
+  );
   const [, setTick] = useState(0);
+  const [cpuPct, setCpuPct] = useState(0);
   const [online, setOnline] = useState(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true,
   );
@@ -31,7 +41,11 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
 
   useEffect(() => {
     const id = window.setInterval(() => setTick((t) => t + 1), 1000);
-    return () => window.clearInterval(id);
+    const stopCpu = createMainThreadCpuSampler(setCpuPct, 2000);
+    return () => {
+      window.clearInterval(id);
+      stopCpu();
+    };
   }, []);
 
   useEffect(() => {
@@ -158,6 +172,19 @@ export function TaskManager({ vfsVersion }: TaskManagerProps) {
 
       {tab === 'status' && (
         <div className="tasks__pane tasks__perf">
+          <div className="perf-card">
+            <div className="perf-card__head">
+              <span className="perf-card__label">Main-Thread CPU Load</span>
+              <span className="mono small">{cpuPct}%</span>
+            </div>
+            <div className="meter">
+              <div className="meter__fill" style={{ width: `${Math.max(2, cpuPct)}%` }} />
+            </div>
+            <div className="perf-card__meta">
+              Live JS &amp; v86 event-loop activity sampled every 2s via Long Task observer + timer drift (real load, never simulated).
+            </div>
+          </div>
+
           <div className="perf-card">
             <div className="perf-card__head">
               <span className="perf-card__label">Browser JS Heap</span>

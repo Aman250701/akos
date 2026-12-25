@@ -59,3 +59,75 @@ export function readBrowserHeapMemory(): BrowserMemoryInfo | null {
     limitBytes: perf.memory.jsHeapSizeLimit,
   };
 }
+
+export function formatRamCompact(bytes: number): string {
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) return `${(mb / 1024).toFixed(1)}G`;
+  return `${Math.max(1, Math.round(mb))}M`;
+}
+
+/**
+ * Measures real browser main-thread busy percentage over a rolling window using
+ * PerformanceObserver ('longtask') when available plus 500ms event-loop timer drift.
+ * Never invents simulated CPU numbers.
+ */
+export function createMainThreadCpuSampler(
+  onSample: (pct: number) => void,
+  windowMs = 2000,
+): () => void {
+  if (typeof window === 'undefined' || typeof performance === 'undefined') {
+    return () => {};
+  }
+
+  let longTaskMs = 0;
+  let driftMs = 0;
+  let windowStart = performance.now();
+  let lastTick = performance.now();
+  let stopped = false;
+
+  let observer: PerformanceObserver | null = null;
+  if (typeof PerformanceObserver !== 'undefined') {
+    try {
+      observer = new PerformanceObserver((list) => {
+        if (document.hidden) return;
+        for (const entry of list.getEntries()) {
+          longTaskMs += entry.duration;
+        }
+      });
+      observer.observe({ type: 'longtask', buffered: false });
+    } catch {
+      observer = null;
+    }
+  }
+
+  const tickId = window.setInterval(() => {
+    if (stopped) return;
+    const now = performance.now();
+    const elapsedTick = now - lastTick;
+    lastTick = now;
+    if (document.hidden) {
+      longTaskMs = 0;
+      driftMs = 0;
+      windowStart = now;
+      return;
+    }
+    if (elapsedTick > 500) {
+      driftMs += elapsedTick - 500;
+    }
+    const windowElapsed = now - windowStart;
+    if (windowElapsed >= windowMs) {
+      const busy = Math.max(longTaskMs, driftMs);
+      const pct = Math.min(100, Math.max(0, Math.round((busy / windowElapsed) * 100)));
+      longTaskMs = 0;
+      driftMs = 0;
+      windowStart = now;
+      onSample(pct);
+    }
+  }, 500);
+
+  return () => {
+    stopped = true;
+    window.clearInterval(tickId);
+    observer?.disconnect();
+  };
+}

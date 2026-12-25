@@ -1124,10 +1124,12 @@ export class AkosKernel {
         'akos_fs_prompt_shown',
         'akos_starred_paths_v1',
         'akos_onboarding_dismissed_v1',
+        'akos_sticky_notes_v1',
         RECENT_APPS_KEY,
       ]) {
         localStorage.removeItem(key);
       }
+      window.dispatchEvent(new CustomEvent('akos:sticky-notes-reset'));
     } catch {
       // Ignore storage access errors
     }

@@ -15,6 +15,15 @@ import { TRASH_DIR, downloadVfsNodeToHostAsync, importHostFilesToVfs, joinPath }
 import { AppIcon, FileTypeIcon, FolderGraphic, TrashIconTile } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
 import { ConfirmModal } from './ConfirmModal';
+import {
+  STICKY_RESET_EVENT,
+  createStickyNote,
+  loadStickyNotes,
+  saveStickyNotes,
+  type StickyColorId,
+  type StickyNote,
+} from '../kernel/stickyNotes';
+import { DesktopStickyNotes } from './DesktopStickyNotes';
 import { DesktopWidgets } from './DesktopWidgets';
 
 interface DesktopProps {
@@ -96,6 +105,8 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
   );
   const [renameModal, setRenameModal] = useState<{ node: VfsNode; value: string } | null>(null);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
+  const [stickyNotes, setStickyNotes] = useState<StickyNote[]>(() => loadStickyNotes());
+  const [focusStickyId, setFocusStickyId] = useState<string | null>(null);
   const [viewport, setViewport] = useState(() => ({
     w: typeof window !== 'undefined' ? window.innerWidth : 1280,
     h: typeof window !== 'undefined' ? window.innerHeight : 800,
@@ -314,16 +325,47 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
     }
   };
 
+  useEffect(() => {
+    const onReset = () => {
+      setStickyNotes([]);
+      setFocusStickyId(null);
+    };
+    window.addEventListener(STICKY_RESET_EVENT, onReset);
+    return () => window.removeEventListener(STICKY_RESET_EVENT, onReset);
+  }, []);
+
+  const updateStickyNotes = (next: StickyNote[]) => {
+    setStickyNotes(next);
+    saveStickyNotes(next);
+  };
+
+  const spawnStickyNote = (x: number, y: number, color: StickyColorId = 'yellow') => {
+    const note = createStickyNote(x, y, color);
+    setStickyNotes((prev) => {
+      const next = [...prev, note];
+      saveStickyNotes(next);
+      return next;
+    });
+    setFocusStickyId(note.id);
+  };
+
   const openDesktopMenu = (e: React.MouseEvent) => {
     e.preventDefault();
+    const clickX = e.clientX;
+    const clickY = e.clientY;
     const wallpaperOrder = Object.keys(WALLPAPERS) as WallpaperId[];
     const nextWallpaper =
       wallpaperOrder[(wallpaperOrder.indexOf(settings.wallpaper) + 1) % wallpaperOrder.length];
 
     const entries: ContextMenuEntry[] = [
       {
+        id: 'new-sticky-note',
+        label: 'New Sticky Note',
+        onSelect: () => spawnStickyNote(clickX, clickY, 'yellow'),
+      },
+      {
         id: 'new-file',
-        label: 'New Note on Desktop',
+        label: 'New Markdown File',
         onSelect: () => {
           const name = `Note-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.md`;
           const path = joinPath('/home/user/Desktop', name);
@@ -878,6 +920,14 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
       {booted && settings.showDesktopWidgets && (
         <DesktopWidgets settings={settings} vfsVersion={vfsVersion} />
       )}
+
+      <DesktopStickyNotes
+        notes={stickyNotes}
+        focusNoteId={focusStickyId}
+        onFocusHandled={() => setFocusStickyId(null)}
+        onChange={updateStickyNotes}
+        onAddNote={spawnStickyNote}
+      />
 
       {settings.showDesktopIcons && (
         <div className="desktop-canvas">

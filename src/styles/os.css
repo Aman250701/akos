@@ -2379,3 +2379,229 @@
     flex-shrink: 0;
   }
 }
+
+/* ── Top Bar Live CPU / RAM Chip ──────────────────────────── */
+.top-bar__perf {
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.top-bar__perf-val {
+  color: var(--text-secondary);
+}
+
+.top-bar__perf-dot {
+  color: var(--text-muted);
+  opacity: 0.7;
+}
+
+.top-bar__perf.is-warm .top-bar__perf-val {
+  color: #f59e0b;
+}
+
+.top-bar__perf.is-hot .top-bar__perf-val {
+  color: #f43f5e;
+}
+
+/* ── Desktop Sticky Notes ─────────────────────────────────── */
+.sticky-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.sticky-note {
+  position: fixed;
+  pointer-events: auto;
+  display: flex;
+  flex-direction: column;
+  border-radius: 11px;
+  overflow: hidden;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+  box-shadow:
+    0 14px 28px rgba(0, 0, 0, 0.28),
+    0 2px 6px rgba(0, 0, 0, 0.14);
+  transition: box-shadow 140ms ease, transform 140ms ease;
+}
+
+.sticky-note--dragging {
+  box-shadow:
+    0 22px 42px rgba(0, 0, 0, 0.36),
+    0 4px 10px rgba(0, 0, 0, 0.2);
+  transform: scale(1.015);
+}
+
+.sticky-note--yellow {
+  background: #fef08a;
+  color: #3f2f04;
+}
+
+.sticky-note--pink {
+  background: #fbcfe8;
+  color: #4a1030;
+}
+
+.sticky-note--blue {
+  background: #bae6fd;
+  color: #0b2d44;
+}
+
+.sticky-note--green {
+  background: #bbf7d0;
+  color: #0c351e;
+}
+
+.sticky-note--lavender {
+  background: #ddd6fe;
+  color: #291852;
+}
+
+.sticky-note--slate {
+  background: #1e293b;
+  color: #f1f5f9;
+  border-color: rgba(148, 163, 184, 0.28);
+}
+
+.sticky-note__head {
+  height: 28px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: rgba(15, 23, 42, 0.08);
+  cursor: grab;
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.sticky-note--slate .sticky-note__head {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+.sticky-note--dragging .sticky-note__head {
+  cursor: grabbing;
+}
+
+.sticky-note__head-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.sticky-note__btn {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 5px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.68;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  cursor: pointer;
+}
+
+.sticky-note__btn:hover,
+.sticky-note__btn.is-active {
+  opacity: 1;
+  background: rgba(15, 23, 42, 0.12);
+}
+
+.sticky-note--slate .sticky-note__btn:hover,
+.sticky-note--slate .sticky-note__btn.is-active {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.sticky-note__btn--close:hover {
+  background: rgba(225, 29, 72, 0.22);
+  color: #be123c;
+}
+
+.sticky-note--slate .sticky-note__btn--close:hover {
+  color: #fda4af;
+}
+
+.sticky-note__palette {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 6px 8px;
+  background: rgba(15, 23, 42, 0.06);
+  border-bottom: 1px solid rgba(15, 23, 42, 0.08);
+}
+
+.sticky-note--slate .sticky-note__palette {
+  background: rgba(255, 255, 255, 0.05);
+  border-bottom-color: rgba(255, 255, 255, 0.08);
+}
+
+.sticky-note__swatch {
+  width: 17px;
+  height: 17px;
+  border-radius: 50%;
+  border: 2px solid rgba(15, 23, 42, 0.22);
+  padding: 0;
+  cursor: pointer;
+  transition: transform 90ms ease;
+}
+
+.sticky-note__swatch:hover {
+  transform: scale(1.14);
+}
+
+.sticky-note__swatch.active {
+  border-color: #0284c7;
+  box-shadow: 0 0 0 2px rgba(2, 132, 199, 0.25);
+}
+
+.sticky-note__body {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  resize: none;
+  border: 0;
+  outline: none;
+  padding: 9px 11px 14px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.sticky-note__body::placeholder {
+  color: inherit;
+  opacity: 0.45;
+}
+
+.sticky-note__resize {
+  position: absolute;
+  right: 2px;
+  bottom: 2px;
+  width: 13px;
+  height: 13px;
+  cursor: nwse-resize;
+  background: linear-gradient(
+    135deg,
+    transparent 45%,
+    currentColor 45%,
+    currentColor 55%,
+    transparent 55%,
+    transparent 72%,
+    currentColor 72%,
+    currentColor 82%,
+    transparent 82%
+  );
+  opacity: 0.35;
+}
+
+.sticky-note__resize:hover {
+  opacity: 0.72;
+}

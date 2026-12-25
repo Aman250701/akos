@@ -1,7 +1,12 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Bell, BellOff, Maximize2, Minimize2, MonitorDown, Moon, Search, Sun, WifiOff } from 'lucide-react';
+import { Activity, Bell, BellOff, Cpu, Maximize2, Minimize2, MonitorDown, Moon, Search, Sun, WifiOff } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
+import {
+  createMainThreadCpuSampler,
+  formatRamCompact,
+  readBrowserHeapMemory,
+} from '../kernel/systemInfo';
 import type { OsSettings, WindowState } from '../kernel/types';
 
 interface TopBarProps {
@@ -36,6 +41,29 @@ export const TopBar = memo(function TopBar({
   const [isOnline, setIsOnline] = useState(() =>
     typeof navigator === 'undefined' ? true : navigator.onLine,
   );
+  const [cpuPct, setCpuPct] = useState<number>(0);
+  const [heapBytes, setHeapBytes] = useState<{ used: number; limit: number } | null>(() => {
+    const h = readBrowserHeapMemory();
+    return h ? { used: h.usedBytes, limit: h.limitBytes } : null;
+  });
+  const [vmRamMb, setVmRamMb] = useState<number | null>(() => {
+    const vm = kernel.linux.getSnapshot();
+    return vm.status === 'running' || vm.status === 'booting' ? 256 : null;
+  });
+
+  useEffect(() => {
+    const sampleMem = () => {
+      const h = readBrowserHeapMemory();
+      setHeapBytes(h ? { used: h.usedBytes, limit: h.limitBytes } : null);
+      const vm = kernel.linux.getSnapshot();
+      setVmRamMb(vm.status === 'running' || vm.status === 'booting' ? 256 : null);
+    };
+    const stopCpu = createMainThreadCpuSampler((pct) => {
+      setCpuPct(pct);
+      sampleMem();
+    }, 2000);
+    return stopCpu;
+  }, []);
 
   useEffect(() => {
     const onOnline = () => setIsOnline(true);
@@ -161,6 +189,31 @@ export const TopBar = memo(function TopBar({
         >
           <Activity size={12} />
           <span>{processCount}</span>
+        </button>
+
+        <button
+          type="button"
+          className={`top-bar__chip top-bar__perf top-bar__desktop-only ${cpuPct >= 85 ? 'is-hot' : cpuPct >= 60 ? 'is-warm' : ''}`}
+          onClick={() => kernel.openApp('tasks', { section: 'status' })}
+          title={`Live AKOS main-thread CPU: ${cpuPct}%${
+            heapBytes
+              ? ` · JS Heap: ${formatRamCompact(heapBytes.used)} / ${formatRamCompact(heapBytes.limit)}`
+              : ' · JS Heap API unavailable in this browser'
+          }${vmRamMb ? ` · Alpine VM alloc: ${vmRamMb}M` : ''} — Click to open Task Manager`}
+          aria-label={`CPU ${cpuPct} percent, RAM ${
+            heapBytes ? formatRamCompact(heapBytes.used) : vmRamMb ? `${vmRamMb}M VM` : 'unavailable'
+          }`}
+        >
+          <Cpu size={12} />
+          <span className="top-bar__perf-val">CPU {cpuPct}%</span>
+          <span className="top-bar__perf-dot">·</span>
+          <span className="top-bar__perf-val">
+            {heapBytes
+              ? `RAM ${formatRamCompact(heapBytes.used)}`
+              : vmRamMb
+                ? `VM ${vmRamMb}M`
+                : 'RAM —'}
+          </span>
         </button>
 
         {!isOnline && (

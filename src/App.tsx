@@ -98,7 +98,7 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
     case 'tasks':
       return (
         <Suspense fallback={<AppFallback />}>
-          <TaskManager vfsVersion={state.vfsVersion} />
+          <TaskManager vfsVersion={state.vfsVersion} initialSection={win.launchArgs?.section} />
         </Suspense>
       );
     case 'store':
