@@ -24,7 +24,7 @@
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
-  color: #94a3b8;
+  color: #cbd5e1;
   font-size: 12px;
 }
 
@@ -46,7 +46,7 @@
   border: 0;
   border-radius: 4px;
   background: transparent;
-  color: #94a3b8;
+  color: #cbd5e1;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -86,8 +86,18 @@
 
 .term__font-val {
   font-size: 10px;
-  color: #94a3b8;
+  color: #cbd5e1;
   padding: 0 2px;
+}
+
+.term__quick-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 8px;
+  margin-right: 4px;
+  font-size: 11px;
+  white-space: nowrap;
 }
 
 .term__tab--active {
@@ -228,7 +238,7 @@
 .linux-progress {
   font-family: var(--font-mono);
   font-size: 11px;
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 .linux-error {
@@ -294,7 +304,7 @@
   margin: 2px 0 0;
   font-size: 11px;
   line-height: 1.4;
-  color: #94a3b8;
+  color: #cbd5e1;
 }
 
 .term__handoff {

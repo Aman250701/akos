@@ -393,7 +393,7 @@ export class LinuxVmManager {
         this.awaitingCleanPrompt = false;
         this.emitClearTerminal();
       }
-    }, 4000);
+    }, 12000);
   }
 
   private emitClearTerminal(): void {
@@ -587,9 +587,16 @@ export class LinuxVmManager {
     }
 
     if (!this.awaitingCleanPrompt && visible.length > 0) {
-      const outChunk = Uint8Array.from(visible);
-      for (let i = 0; i < outChunk.length; i++) this.pushVisibleByte(outChunk[i]);
-      for (const cb of this.serialListeners) cb(outChunk);
+      let outChunk: Uint8Array = Uint8Array.from(visible);
+      const outText = new TextDecoder().decode(outChunk);
+      if (outText.includes(SHELL_READY_MARKER)) {
+        const cleaned = outText.replace(new RegExp(`${SHELL_READY_MARKER}\\r?\\n?`, 'g'), '');
+        outChunk = new TextEncoder().encode(cleaned);
+      }
+      if (outChunk.length > 0) {
+        for (let i = 0; i < outChunk.length; i++) this.pushVisibleByte(outChunk[i]);
+        for (const cb of this.serialListeners) cb(outChunk);
+      }
     }
 
     if (this.state.status !== 'running') return;
@@ -605,10 +612,12 @@ export class LinuxVmManager {
       this.ringHead = 0;
       this.ringLen = 0;
       this.emitClearTerminal();
-      const idx = this.serialTail.indexOf(SHELL_READY_MARKER);
+      const idx = this.serialTail.lastIndexOf(SHELL_READY_MARKER);
       if (idx >= 0) {
         const after = this.serialTail
           .slice(idx + SHELL_READY_MARKER.length)
+          // eslint-disable-next-line no-control-regex
+          .replace(/\x1b\]9;AKOS_IP:[^\x07]*\x07/g, '')
           .replace(/^\r?\n/, '');
         if (after.length > 0) {
           const afterBytes = new TextEncoder().encode(after);
@@ -690,7 +699,12 @@ export class LinuxVmManager {
     }
     const probe = (url: string) =>
       fetch(url, { method: 'HEAD' })
-        .then((r) => r.ok)
+        .then((r) => {
+          if (!r.ok) return false;
+          // Vite preview/SPA fallback returns index.html with HTTP 200 when public/vm/ is absent (e.g. CI).
+          const contentType = (r.headers.get('content-type') ?? '').toLowerCase();
+          return !contentType.includes('text/html');
+        })
         .catch(() => false);
 
     this.assetsPromise = Promise.all([

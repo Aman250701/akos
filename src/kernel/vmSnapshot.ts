@@ -65,6 +65,8 @@ export async function fetchSnapshotMeta(): Promise<VmSnapshotMeta | null> {
   try {
     const res = await fetch(SNAPSHOT_META_PATH, { cache: 'no-cache' });
     if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('text/html')) return null;
     const meta = (await res.json()) as VmSnapshotMeta;
     if (!isSnapshotCompatible(meta)) {
       logDiagnostic(
@@ -118,6 +120,8 @@ export async function loadCachedSnapshotBuffer(
     onProgress?.('Downloading Alpine snapshot…');
     const res = await fetch(SNAPSHOT_PATH);
     if (!res.ok) return null;
+    const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+    if (contentType.includes('text/html')) return null;
 
     const total = Number(res.headers.get('content-length') || meta.gzBytes || 0);
     let rawBytes: Uint8Array;

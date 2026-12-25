@@ -109,7 +109,8 @@ export function Terminal({ win }: TerminalProps) {
   const [sessions, setSessions] = useState<ShellSession[]>(() => [
     createSession(1, win.launchArgs?.cwd ?? home),
   ]);
-  const [activeMode, setActiveMode] = useState<'shell' | 'linux'>(win.launchArgs?.tab ?? 'shell');
+  const [activeMode, setActiveMode] = useState<'shell' | 'linux'>(win.launchArgs?.tab ?? 'linux');
+  const [quickShellOpen, setQuickShellOpen] = useState<boolean>(win.launchArgs?.tab === 'shell');
   const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0].id);
   const [fontSize, setFontSize] = useState<number>(() => loadFontSize());
   const [history, setHistory] = useState<string[]>(() => loadShellHistory());
@@ -128,6 +129,9 @@ export function Terminal({ win }: TerminalProps) {
   useEffect(() => {
     if (win.launchArgs?.tab) {
       setActiveMode(win.launchArgs.tab);
+      if (win.launchArgs.tab === 'shell') {
+        setQuickShellOpen(true);
+      }
     }
   }, [win.launchArgs?.tab]);
 
@@ -147,16 +151,28 @@ export function Terminal({ win }: TerminalProps) {
     });
   };
 
+  const openQuickShell = () => {
+    setQuickShellOpen(true);
+    setActiveMode('shell');
+    window.setTimeout(() => inputRef.current?.focus(), 20);
+  };
+
   const addShellSession = () => {
     const num = sessionSeqRef.current++;
     const next = createSession(num, activeSession.cwd);
     setSessions((prev) => [...prev, next]);
     setActiveSessionId(next.id);
+    setQuickShellOpen(true);
     setActiveMode('shell');
     setReverseSearch(null);
   };
 
   const closeShellSession = (id: string) => {
+    if (sessions.length <= 1) {
+      setQuickShellOpen(false);
+      setActiveMode('linux');
+      return;
+    }
     setSessions((prev) => {
       if (prev.length <= 1) return prev;
       const next = prev.filter((s) => s.id !== id);
@@ -393,46 +409,6 @@ export function Terminal({ win }: TerminalProps) {
   return (
     <div className="term">
       <div className="term__tabs">
-        {sessions.map((s) => (
-          <div
-            key={s.id}
-            className={`term__tab ${activeMode === 'shell' && activeSession.id === s.id ? 'term__tab--active' : ''}`}
-          >
-            <button
-              type="button"
-              className="term__tab-btn"
-              onClick={() => {
-                setActiveMode('shell');
-                setActiveSessionId(s.id);
-              }}
-              title="Quick Shell (simulated browser VFS shell)"
-            >
-              <TerminalIcon size={13} />
-              <span>{sessions.length > 1 ? s.label : 'Quick Shell'}</span>
-              <span className="pill pill--muted">vfs</span>
-            </button>
-            {sessions.length > 1 && (
-              <button
-                type="button"
-                className="term__tab-close"
-                onClick={() => closeShellSession(s.id)}
-                aria-label={`Close ${s.label}`}
-              >
-                <X size={11} />
-              </button>
-            )}
-          </div>
-        ))}
-        <button
-          type="button"
-          className="term__icon-action"
-          onClick={addShellSession}
-          title="New Quick Shell tab"
-          aria-label="New Quick Shell tab"
-        >
-          <Plus size={13} />
-        </button>
-
         <button
           type="button"
           className={`term__tab term__tab-btn ${activeMode === 'linux' ? 'term__tab--active' : ''}`}
@@ -458,9 +434,63 @@ export function Terminal({ win }: TerminalProps) {
           </span>
         </button>
 
+        {quickShellOpen && (
+          <>
+            {sessions.map((s) => (
+              <div
+                key={s.id}
+                className={`term__tab ${activeMode === 'shell' && activeSession.id === s.id ? 'term__tab--active' : ''}`}
+              >
+                <button
+                  type="button"
+                  className="term__tab-btn"
+                  onClick={() => {
+                    setActiveMode('shell');
+                    setActiveSessionId(s.id);
+                  }}
+                  title="Quick Shell (simulated browser VFS shell)"
+                >
+                  <TerminalIcon size={13} />
+                  <span>{sessions.length > 1 ? s.label : 'Quick Shell'}</span>
+                  <span className="pill pill--muted">vfs</span>
+                </button>
+                <button
+                  type="button"
+                  className="term__tab-close"
+                  onClick={() => closeShellSession(s.id)}
+                  aria-label={`Close ${sessions.length > 1 ? s.label : 'Quick Shell'}`}
+                >
+                  <X size={11} />
+                </button>
+              </div>
+            ))}
+            <button
+              type="button"
+              className="term__icon-action"
+              onClick={addShellSession}
+              title="New Quick Shell tab"
+              aria-label="New Quick Shell tab"
+            >
+              <Plus size={13} />
+            </button>
+          </>
+        )}
+
         <div className="explorer__spacer" />
 
         <div className="term__tools">
+          {!quickShellOpen && (
+            <button
+              type="button"
+              className="term__icon-action term__quick-btn"
+              onClick={openQuickShell}
+              title="Open Quick Shell (simulated browser VFS shell)"
+              aria-label="Open Quick Shell"
+            >
+              <TerminalIcon size={12} />
+              <span>Quick Shell</span>
+            </button>
+          )}
           <button
             type="button"
             className="term__icon-action"

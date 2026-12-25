@@ -44,6 +44,14 @@ test('boots desktop, toggles light theme with Daylight Mist, and exercises core 
   await expect(page.getByRole('columnheader', { name: 'Uptime' })).toBeVisible();
   await expect(page.getByRole('columnheader', { name: 'CPU' })).toHaveCount(0);
 
+  // Terminal defaults to Alpine Linux and exposes Quick Shell toggle near font controls
+  await page.locator('.dock').getByRole('button', { name: 'Terminal', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Open Quick Shell' })).toBeVisible();
+  await page.getByRole('button', { name: 'Open Quick Shell' }).click();
+  await expect(page.getByLabel('Shell command input')).toBeVisible();
+  await page.getByRole('button', { name: 'Close Quick Shell' }).click();
+  await expect(page.getByRole('button', { name: 'Open Quick Shell' })).toBeVisible();
+
   // Mobile viewport shell check (allow 140ms open scale animation to finish)
   await page.setViewportSize({ width: 390, height: 844 });
   await expect
