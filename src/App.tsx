@@ -12,6 +12,7 @@ import { Dock } from './components/Dock';
 import { Launcher } from './components/Launcher';
 import { MobileFullscreenPrompt } from './components/MobileFullscreenPrompt';
 import { Notifications } from './components/Notifications';
+import { OnboardingCard } from './components/OnboardingCard';
 import { TopBar } from './components/TopBar';
 import { WindowFrame } from './components/WindowFrame';
 import { WindowSwitcher } from './components/WindowSwitcher';
@@ -104,8 +105,15 @@ export function App() {
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [switcherWins, setSwitcherWins] = useState<WindowState[]>([]);
   const [switcherIdx, setSwitcherIdx] = useState(0);
+  const [swUpdateReady, setSwUpdateReady] = useState(false);
   const switcherRef = useRef({ open: false, wins: [] as WindowState[], idx: 0 });
   switcherRef.current = { open: switcherOpen, wins: switcherWins, idx: switcherIdx };
+
+  useEffect(() => {
+    const onSwUpdate = () => setSwUpdateReady(true);
+    window.addEventListener('akos:sw-update', onSwUpdate);
+    return () => window.removeEventListener('akos:sw-update', onSwUpdate);
+  }, []);
 
   // Track virtual keyboard inset on iPad/mobile via visualViewport
   useEffect(() => {
@@ -318,6 +326,30 @@ export function App() {
           )}
 
           <Notifications items={state.notifications} />
+          <OnboardingCard
+            onOpenLauncher={openLauncher}
+            onOpenTerminal={() => kernel.openApp('terminal', { tab: 'linux' })}
+            onOpenExplorer={() => kernel.openApp('explorer')}
+          />
+          {swUpdateReady && (
+            <div className="sw-update-banner" role="status">
+              <span>New version of AKOS is ready.</span>
+              <button
+                type="button"
+                className="btn btn--primary"
+                onClick={() => window.location.reload()}
+              >
+                Reload
+              </button>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                onClick={() => setSwUpdateReady(false)}
+              >
+                Later
+              </button>
+            </div>
+          )}
           <MobileFullscreenPrompt booted={state.booted} />
         </>
       )}

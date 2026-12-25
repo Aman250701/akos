@@ -2115,3 +2115,188 @@
     scroll-behavior: auto !important;
   }
 }
+
+/* ── Desktop Widgets ─────────────────────────────────────── */
+.desktop-widgets {
+  position: fixed;
+  top: 50px;
+  right: 18px;
+  width: 248px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  z-index: 2;
+  pointer-events: auto;
+}
+
+.desktop-widget {
+  padding: 12px 14px;
+  border-radius: 14px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.desktop-widget__time {
+  font-size: 28px;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--text-primary);
+  letter-spacing: -0.02em;
+}
+
+.desktop-widget__date {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+.desktop-widget__head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.desktop-widget__stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.desktop-widget__textarea {
+  width: 100%;
+  min-height: 76px;
+  resize: vertical;
+  padding: 7px 9px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+  outline: none;
+}
+
+.wp-card__preview--img {
+  background-size: cover;
+  background-position: center;
+  background-color: var(--surface-input);
+}
+
+@media (max-width: 767px) {
+  .desktop-widgets {
+    display: none;
+  }
+}
+
+/* ── Onboarding Card, Offline Pill & PWA Update Banner ────── */
+.top-bar__offline {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+}
+
+.onboarding-card {
+  position: fixed;
+  left: 16px;
+  bottom: 84px;
+  width: min(300px, calc(100vw - 32px));
+  padding: 12px;
+  border-radius: 14px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  backdrop-filter: blur(var(--glass-blur));
+  box-shadow: var(--shadow-lg);
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.onboarding-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+
+.onboarding-card__steps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.onboarding-step {
+  width: 100%;
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  background: var(--surface-input);
+  padding: 8px 10px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  text-align: left;
+  color: var(--text-primary);
+  cursor: pointer;
+}
+
+.onboarding-step:hover {
+  background: var(--surface-hover);
+}
+
+.onboarding-step > span {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.onboarding-step strong {
+  font-size: 12px;
+}
+
+.onboarding-step small {
+  font-size: 11px;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.onboarding-card__foot {
+  display: flex;
+  justify-content: flex-end;
+}
+
+.sw-update-banner {
+  position: fixed;
+  left: 50%;
+  bottom: 86px;
+  transform: translateX(-50%);
+  z-index: 95;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background: var(--surface-panel);
+  border: 1px solid var(--border-subtle);
+  box-shadow: var(--shadow-lg);
+  font-size: 12.5px;
+  color: var(--text-primary);
+}
+
+@media (max-width: 767px) {
+  .onboarding-card {
+    display: none;
+  }
+}

@@ -15,6 +15,7 @@ import { TRASH_DIR, downloadVfsNodeToHostAsync, importHostFilesToVfs, joinPath }
 import { AppIcon, FileTypeIcon, FolderGraphic, TrashIconTile } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
 import { ConfirmModal } from './ConfirmModal';
+import { DesktopWidgets } from './DesktopWidgets';
 
 interface DesktopProps {
   settings: OsSettings;
@@ -344,13 +345,69 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
           ]
         : []),
       {
+        id: 'clean-grid',
+        label: 'Clean Up Grid',
+        dividerBefore: true,
+        onSelect: () => {
+          const m = getIconMetrics();
+          const snapped: Record<string, IconPos> = {};
+          const taken = new Set<string>();
+          for (const [idx, item] of items.entries()) {
+            const cur = effectivePositions[item.id] ?? defaultPosition(idx);
+            const col = Math.max(0, Math.round((cur.x - m.startX) / (m.w + m.gap)));
+            let row = Math.max(0, Math.round((cur.y - m.startY) / (m.h + m.gap)));
+            while (taken.has(`${col},${row}`)) row += 1;
+            taken.add(`${col},${row}`);
+            snapped[item.id] = clampPos(
+              m.startX + col * (m.w + m.gap),
+              m.startY + row * (m.h + m.gap),
+            );
+          }
+          persistPositions(snapped);
+          kernel.notify('Grid cleaned up', 'Snapped desktop icons neatly onto the grid.', 'info');
+        },
+      },
+      {
+        id: 'sort-name',
+        label: 'Sort Icons by Name',
+        onSelect: () => {
+          const sorted = [...items].sort((a, b) => a.label.localeCompare(b.label));
+          const next: Record<string, IconPos> = {};
+          sorted.forEach((item, idx) => {
+            next[item.id] = defaultPosition(idx);
+          });
+          persistPositions(next);
+          kernel.notify('Desktop sorted', 'Sorted icons alphabetically by name.', 'info');
+        },
+      },
+      {
+        id: 'sort-type',
+        label: 'Sort Icons by Type',
+        onSelect: () => {
+          const rank = (it: DesktopItem) =>
+            it.kind === 'app' ? 0 : it.kind === 'trash' ? 1 : it.node?.type === 'directory' ? 2 : 3;
+          const sorted = [...items].sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
+          const next: Record<string, IconPos> = {};
+          sorted.forEach((item, idx) => {
+            next[item.id] = defaultPosition(idx);
+          });
+          persistPositions(next);
+          kernel.notify('Desktop sorted', 'Sorted icons by type (Apps, Trash, Folders, Files).', 'info');
+        },
+      },
+      {
         id: 'auto-arrange',
         label: 'Auto-Arrange Icons',
-        dividerBefore: true,
         onSelect: () => {
           persistPositions({});
           kernel.notify('Desktop arranged', 'Icons snapped back to the default grid.', 'info');
         },
+      },
+      {
+        id: 'toggle-widgets',
+        label: settings.showDesktopWidgets ? 'Hide Desktop Widgets' : 'Show Desktop Widgets',
+        onSelect: () =>
+          void kernel.updateSettings({ showDesktopWidgets: !settings.showDesktopWidgets }),
       },
       {
         id: 'open-term',
@@ -807,6 +864,10 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
       <div className="desktop__watermark" aria-hidden="true">
         <span>AKOS</span>
       </div>
+
+      {booted && settings.showDesktopWidgets && (
+        <DesktopWidgets settings={settings} vfsVersion={vfsVersion} />
+      )}
 
       {settings.showDesktopIcons && (
         <div className="desktop-canvas">

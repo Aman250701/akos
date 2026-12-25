@@ -38,6 +38,41 @@ export function isSnapshotCompatible(
   );
 }
 
+export interface SnapshotCacheInfo {
+  cached: boolean;
+  bytes: number;
+  shaShort: string | null;
+  cacheName: string;
+}
+
+export async function getSnapshotCacheInfo(): Promise<SnapshotCacheInfo> {
+  if (typeof caches === 'undefined') {
+    return { cached: false, bytes: 0, shaShort: null, cacheName: VM_CACHE_NAME };
+  }
+  try {
+    const cache = await caches.open(VM_CACHE_NAME);
+    const keys = await cache.keys();
+    let total = 0;
+    let shaShort: string | null = null;
+    let found = false;
+    for (const req of keys) {
+      const url = new URL(req.url);
+      if (url.pathname !== SNAPSHOT_PATH) continue;
+      found = true;
+      shaShort = url.searchParams.get('sha');
+      const res = await cache.match(req);
+      if (res) {
+        const buf = await res.arrayBuffer();
+        total += buf.byteLength;
+      }
+    }
+    return { cached: found, bytes: total, shaShort, cacheName: VM_CACHE_NAME };
+  } catch (err) {
+    logDiagnostic('vm:cache-info', err);
+    return { cached: false, bytes: 0, shaShort: null, cacheName: VM_CACHE_NAME };
+  }
+}
+
 export async function clearCachedSnapshot(meta?: VmSnapshotMeta | null): Promise<void> {
   if (typeof caches === 'undefined') return;
   try {

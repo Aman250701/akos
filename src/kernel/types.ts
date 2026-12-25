@@ -119,6 +119,7 @@ export interface OsSettings {
   glassBlur: boolean;
   dockSize: 'compact' | 'normal' | 'large';
   showDesktopIcons: boolean;
+  showDesktopWidgets?: boolean;
   showClockSeconds: boolean;
   username: string;
   hostname: string;

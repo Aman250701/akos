@@ -172,6 +172,75 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
       },
       {
         kind: 'action',
+        id: 'act-install-git',
+        title: 'Install git in Alpine Linux',
+        subtitle: 'Runs `apk add --no-cache git` inside the live VM',
+        run: () => {
+          kernel.openApp('terminal', { tab: 'linux' });
+          kernel.linux.runCommand('apk add --no-cache git');
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-empty-trash',
+        title: 'Empty Recycle Bin',
+        subtitle: 'Permanently delete all items in ~/.trash',
+        run: () => {
+          void kernel.vfs.emptyTrash().then((count) => {
+            kernel.notify(
+              'Recycle Bin emptied',
+              count > 0 ? `Removed ${count} item${count === 1 ? '' : 's'}.` : 'Already empty.',
+              'info',
+            );
+          });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-widgets',
+        title: 'Toggle Desktop Widgets',
+        subtitle: 'Show or hide Clock, VM Status, and Scratchpad widgets',
+        run: () => {
+          const cur = Boolean(kernel.getSnapshot().settings.showDesktopWidgets);
+          void kernel.updateSettings({ showDesktopWidgets: !cur });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-dnd',
+        title: 'Toggle Do Not Disturb',
+        subtitle: 'Silence or resume desktop notification toasts',
+        run: () => {
+          const cur = Boolean(kernel.getSnapshot().settings.doNotDisturb);
+          void kernel.updateSettings({ doNotDisturb: !cur });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-clear-vm-cache',
+        title: 'Clear Cached VM Snapshot',
+        subtitle: 'Free Cache API storage used by the pre-booted Alpine snapshot',
+        run: () => {
+          void import('../kernel/vmSnapshot').then(({ clearCachedSnapshot }) =>
+            clearCachedSnapshot().then(() => {
+              kernel.notify(
+                'VM cache cleared',
+                'Next boot will download a fresh Alpine snapshot.',
+                'info',
+              );
+            }),
+          );
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-storage',
+        title: 'Open Storage Analyzer',
+        subtitle: 'Inspect VFS folder usage and VM snapshot cache',
+        run: () => kernel.openApp('settings', { section: 'storage' }),
+      },
+      {
+        kind: 'action',
         id: 'act-settings',
         title: 'Open Settings',
         subtitle: 'Appearance, Desktop, Storage, and Kernel options',

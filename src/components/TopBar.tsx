@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Bell, BellOff, Maximize2, Minimize2, Moon, Search, Sun } from 'lucide-react';
+import { Activity, Bell, BellOff, Maximize2, Minimize2, Moon, Search, Sun, WifiOff } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import type { OsSettings, WindowState } from '../kernel/types';
@@ -33,6 +33,20 @@ export const TopBar = memo(function TopBar({
 }: TopBarProps) {
   const [now, setNow] = useState(() => new Date());
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isOnline, setIsOnline] = useState(() =>
+    typeof navigator === 'undefined' ? true : navigator.onLine,
+  );
+
+  useEffect(() => {
+    const onOnline = () => setIsOnline(true);
+    const onOffline = () => setIsOnline(false);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
+    return () => {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
+    };
+  }, []);
 
   useEffect(() => {
     if (settings.showClockSeconds) {
@@ -148,6 +162,17 @@ export const TopBar = memo(function TopBar({
           <Activity size={12} />
           <span>{processCount}</span>
         </button>
+
+        {!isOnline && (
+          <span
+            className="pill pill--amber top-bar__offline"
+            role="status"
+            title="Browser reports offline — Alpine apk/git relays require internet"
+          >
+            <WifiOff size={11} />
+            <span>Offline</span>
+          </span>
+        )}
 
         <button
           type="button"

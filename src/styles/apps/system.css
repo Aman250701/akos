@@ -312,3 +312,41 @@
   font-size: 12.5px;
   outline: none;
 }
+
+/* ── Storage Analyzer Breakdown ───────────────────────────── */
+.storage-breakdown {
+  margin-top: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.storage-bar {
+  height: 8px;
+  border-radius: 999px;
+  overflow: hidden;
+  display: flex;
+  gap: 1px;
+  background: var(--surface-input);
+}
+
+.storage-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+.storage-legend__item {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.storage-legend__item i {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  display: inline-block;
+}

@@ -9,16 +9,24 @@ import {
   Palette,
   RotateCcw,
   ShieldCheck,
+  Trash2,
   Upload,
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { DiagnosticsModal } from '../components/DiagnosticsModal';
+import { WallpaperThumb } from '../components/WallpaperThumb';
 import { isImageFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
+import { analyzeVfsStorage } from '../kernel/storageAnalyzer';
 import { readStorageStats } from '../kernel/systemInfo';
 import { ACCENTS, WALLPAPERS } from '../kernel/theme';
 import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
 import { formatBytes, importHostFilesToVfs, joinPath, type VfsSnapshot } from '../kernel/vfs';
+import {
+  clearCachedSnapshot,
+  getSnapshotCacheInfo,
+  type SnapshotCacheInfo,
+} from '../kernel/vmSnapshot';
 
 interface SettingsProps {
   settings: OsSettings;
@@ -46,6 +54,8 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
     quota: number | null;
     persisted: boolean | null;
   }>({ usage: null, quota: null, persisted: null });
+  const [vmCache, setVmCache] = useState<SnapshotCacheInfo | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
   const importRef = useRef<HTMLInputElement>(null);
   const wpInputRef = useRef<HTMLInputElement>(null);
 
@@ -68,10 +78,30 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
         setStorageInfo({ usage: stats.usage, quota: stats.quota, persisted: stats.persisted });
       }
     });
+    void getSnapshotCacheInfo().then((info) => {
+      if (!cancelled) setVmCache(info);
+    });
     return () => {
       cancelled = true;
     };
   }, [section, vfsVersion]);
+
+  const handleClearVmCache = async () => {
+    setClearingCache(true);
+    try {
+      await clearCachedSnapshot();
+      const updated = await getSnapshotCacheInfo();
+      setVmCache(updated);
+      kernel.notify(
+        'VM snapshot cache cleared',
+        'Next Alpine Linux boot will re-download the snapshot cleanly.',
+        'info',
+        'settings',
+      );
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   const requestPersistence = async () => {
     if (typeof navigator === 'undefined' || !navigator.storage?.persist) {
@@ -247,19 +277,14 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                 }}
               />
               {pictureImages.length > 0 && (
-                <div className="accent-grid">
+                <div className="wallpaper-grid">
                   {pictureImages.map((img) => (
-                    <button
+                    <WallpaperThumb
                       key={img.path}
-                      type="button"
-                      className={`accent-chip ${settings.customWallpaperPath === img.path ? 'active' : ''}`}
-                      onClick={() => void kernel.updateSettings({ customWallpaperPath: img.path })}
-                      title={img.path}
-                    >
-                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                        {img.name}
-                      </span>
-                    </button>
+                      node={img}
+                      active={settings.customWallpaperPath === img.path}
+                      onSelect={() => void kernel.updateSettings({ customWallpaperPath: img.path })}
+                    />
                   ))}
                 </div>
               )}
@@ -336,6 +361,26 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                 }
                 aria-pressed={settings.showDesktopIcons}
                 aria-label="Toggle desktop icons"
+              >
+                <span />
+              </button>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Show Desktop Widgets</div>
+                <div className="setting-row__desc">
+                  Display live clock, Alpine VM status card, and scratchpad synced to ~/Documents/scratch.md.
+                </div>
+              </div>
+              <button
+                type="button"
+                className={`toggle ${settings.showDesktopWidgets ? 'on' : ''}`}
+                onClick={() =>
+                  void kernel.updateSettings({ showDesktopWidgets: !settings.showDesktopWidgets })
+                }
+                aria-pressed={Boolean(settings.showDesktopWidgets)}
+                aria-label="Toggle desktop widgets"
               >
                 <span />
               </button>
@@ -530,6 +575,57 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                   ? ` · Browser origin: ${formatBytes(storageInfo.usage)} / ${formatBytes(storageInfo.quota)}`
                   : ''}
               </div>
+              {(() => {
+                const analysis = analyzeVfsStorage(kernel.vfs);
+                if (analysis.buckets.length === 0) return null;
+                return (
+                  <div className="storage-breakdown">
+                    <div className="storage-bar" role="img" aria-label="VFS usage breakdown by folder">
+                      {analysis.buckets.map((b) => (
+                        <div
+                          key={b.id}
+                          style={{
+                            width: `${Math.max(2, Math.round((b.bytes / Math.max(1, analysis.totalBytes)) * 100))}%`,
+                            background: b.color,
+                          }}
+                          title={`${b.label}: ${formatBytes(b.bytes)}`}
+                        />
+                      ))}
+                    </div>
+                    <div className="storage-legend">
+                      {analysis.buckets.map((b) => (
+                        <span key={b.id} className="storage-legend__item">
+                          <i style={{ background: b.color }} />
+                          <span>{b.label}</span>
+                          <strong className="mono">{formatBytes(b.bytes)}</strong>
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Alpine VM Snapshot Cache</div>
+                <div className="setting-row__desc">
+                  {vmCache === null
+                    ? 'Inspecting Browser Cache API…'
+                    : vmCache.cached
+                      ? `Cached ${formatBytes(vmCache.bytes)} in ${vmCache.cacheName}${vmCache.shaShort ? ` (sha ${vmCache.shaShort})` : ''} for instant repeat boots.`
+                      : 'No snapshot cached in this browser yet.'}
+                </div>
+              </div>
+              <button
+                type="button"
+                className="btn btn--ghost"
+                disabled={!vmCache?.cached || clearingCache}
+                onClick={() => void handleClearVmCache()}
+              >
+                <Trash2 size={14} />
+                <span>{clearingCache ? 'Clearing…' : 'Clear Cache'}</span>
+              </button>
             </div>
 
             <div className="setting-row">
