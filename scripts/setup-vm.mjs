@@ -127,19 +127,49 @@ if (!existsSync(wasmSrc)) {
 copyFileSync(wasmSrc, wasmDst);
 console.log('Copied v86.wasm');
 
+const RETRYABLE_STATUSES = new Set([408, 429, 500, 502, 503, 504]);
+
+async function fetchWithRetry(url, { retries = 4, baseDelayMs = 1200 } = {}) {
+  let lastErr;
+  for (let attempt = 1; attempt <= retries; attempt++) {
+    try {
+      const res = await fetch(url);
+      if (res.ok || !RETRYABLE_STATUSES.has(res.status) || attempt === retries) {
+        return res;
+      }
+      lastErr = new Error(`HTTP ${res.status}`);
+    } catch (err) {
+      if (attempt === retries) throw err;
+      lastErr = err;
+    }
+    const delay = baseDelayMs * attempt;
+    console.warn(`Retry ${attempt}/${retries - 1} for ${url} after ${lastErr.message} (${delay}ms)...`);
+    await new Promise((r) => setTimeout(r, delay));
+  }
+  throw lastErr;
+}
+
 // 2. Download SeaBIOS, VGA BIOS, and Alpine Linux 3.25.1 x86 Virtual ISO
 const assets = [
   {
     name: 'seabios.bin',
-    url: 'https://raw.githubusercontent.com/copy/v86/master/bios/seabios.bin',
+    urls: [
+      'https://raw.githubusercontent.com/copy/v86/master/bios/seabios.bin',
+      'https://cdn.jsdelivr.net/gh/copy/v86@master/bios/seabios.bin',
+    ],
   },
   {
     name: 'vgabios.bin',
-    url: 'https://raw.githubusercontent.com/copy/v86/master/bios/vgabios.bin',
+    urls: [
+      'https://raw.githubusercontent.com/copy/v86/master/bios/vgabios.bin',
+      'https://cdn.jsdelivr.net/gh/copy/v86@master/bios/vgabios.bin',
+    ],
   },
   {
     name: 'alpine-virt-3.25.1-x86.iso',
-    url: 'https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86/alpine-virt-3.25.1-x86.iso',
+    urls: [
+      'https://dl-cdn.alpinelinux.org/alpine/latest-stable/releases/x86/alpine-virt-3.25.1-x86.iso',
+    ],
   },
 ];
 
@@ -149,14 +179,30 @@ for (const asset of assets) {
     console.log(`Already present: ${asset.name}`);
     continue;
   }
-  console.log(`Downloading ${asset.name}...`);
-  const res = await fetch(asset.url);
-  if (!res.ok) {
-    throw new Error(`Failed to download ${asset.url}: HTTP ${res.status}`);
+  let saved = false;
+  let lastError = null;
+  for (const url of asset.urls) {
+    console.log(`Downloading ${asset.name} from ${url}...`);
+    try {
+      const res = await fetchWithRetry(url);
+      if (!res.ok) {
+        lastError = new Error(`Failed to download ${url}: HTTP ${res.status}`);
+        console.warn(lastError.message);
+        continue;
+      }
+      const buf = Buffer.from(await res.arrayBuffer());
+      writeFileSync(dst, buf);
+      console.log(`Saved ${asset.name} (${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB)`);
+      saved = true;
+      break;
+    } catch (err) {
+      lastError = err;
+      console.warn(`Error downloading ${url}: ${err instanceof Error ? err.message : String(err)}`);
+    }
   }
-  const buf = Buffer.from(await res.arrayBuffer());
-  writeFileSync(dst, buf);
-  console.log(`Saved ${asset.name} (${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB)`);
+  if (!saved) {
+    throw lastError ?? new Error(`Failed to download ${asset.name}`);
+  }
 }
 
 // 3. Extract Alpine kernel + initrd using pure-JS ISO 9660 reader (skips isolinux VGA menu)
@@ -187,7 +233,7 @@ for (const name of ['alpine-3.25-state.meta.json', 'alpine-3.25-state.bin.gz']) 
   }
   const url = `${releaseBase.replace(/\/$/, '')}/${name}`;
   try {
-    const res = await fetch(url);
+    const res = await fetchWithRetry(url, { retries: 3, baseDelayMs: 1500 });
     if (!res.ok) {
       console.log(`Optional snapshot ${name} not available yet (HTTP ${res.status}) — cold boot fallback will be used.`);
       break;
