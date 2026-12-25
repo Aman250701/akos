@@ -13,11 +13,12 @@ import {
 } from 'lucide-react';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { DiagnosticsModal } from '../components/DiagnosticsModal';
+import { isImageFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import { readStorageStats } from '../kernel/systemInfo';
 import { ACCENTS, WALLPAPERS } from '../kernel/theme';
 import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
-import { formatBytes, type VfsSnapshot } from '../kernel/vfs';
+import { formatBytes, importHostFilesToVfs, joinPath, type VfsSnapshot } from '../kernel/vfs';
 
 interface SettingsProps {
   settings: OsSettings;
@@ -46,6 +47,18 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
     persisted: boolean | null;
   }>({ usage: null, quota: null, persisted: null });
   const importRef = useRef<HTMLInputElement>(null);
+  const wpInputRef = useRef<HTMLInputElement>(null);
+
+  const pictureImages = (() => {
+    void vfsVersion;
+    try {
+      return kernel.vfs
+        .readdir('/home/user/Pictures')
+        .filter((n) => n.type === 'file' && isImageFile(n.path));
+    } catch {
+      return [];
+    }
+  })();
 
   useEffect(() => {
     if (section !== 'storage') return;
@@ -181,6 +194,7 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                       onClick={() =>
                         void kernel.updateSettings({
                           wallpaper: id,
+                          customWallpaperPath: null,
                           theme: wp.recommendedTheme,
                         })
                       }
@@ -191,6 +205,81 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                   );
                 })}
               </div>
+            </div>
+
+            <div className="setting-block">
+              <div className="setting-row__head" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                <div className="setting-row__title">Custom Image Wallpaper</div>
+                <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="tool-btn"
+                    onClick={() => wpInputRef.current?.click()}
+                  >
+                    <Upload size={13} />
+                    <span>Upload Image</span>
+                  </button>
+                  {settings.customWallpaperPath && (
+                    <button
+                      type="button"
+                      className="tool-btn"
+                      onClick={() => void kernel.updateSettings({ customWallpaperPath: null })}
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+              </div>
+              <input
+                ref={wpInputRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) {
+                    const dest = joinPath('/home/user/Pictures', f.name);
+                    void importHostFilesToVfs(kernel.vfs, '/home/user/Pictures', [f]).then(() =>
+                      kernel.updateSettings({ customWallpaperPath: dest }),
+                    );
+                  }
+                  e.target.value = '';
+                }}
+              />
+              {pictureImages.length > 0 && (
+                <div className="accent-grid">
+                  {pictureImages.map((img) => (
+                    <button
+                      key={img.path}
+                      type="button"
+                      className={`accent-chip ${settings.customWallpaperPath === img.path ? 'active' : ''}`}
+                      onClick={() => void kernel.updateSettings({ customWallpaperPath: img.path })}
+                      title={img.path}
+                    >
+                      <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                        {img.name}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {settings.customWallpaperPath && (
+                <div className="setting-row" style={{ padding: '6px 0 0', border: 0, background: 'transparent' }}>
+                  <span className="muted small">Scaling</span>
+                  <div className="seg-toggle">
+                    {(['cover', 'contain'] as const).map((fit) => (
+                      <button
+                        key={fit}
+                        type="button"
+                        className={(settings.customWallpaperFit ?? 'cover') === fit ? 'active' : ''}
+                        onClick={() => void kernel.updateSettings({ customWallpaperFit: fit })}
+                      >
+                        {fit}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="setting-row">

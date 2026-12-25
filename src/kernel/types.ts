@@ -114,6 +114,8 @@ export interface OsSettings {
   theme: ThemeMode;
   accent: AccentId;
   wallpaper: WallpaperId;
+  customWallpaperPath?: string | null;
+  customWallpaperFit?: 'cover' | 'contain';
   glassBlur: boolean;
   dockSize: 'compact' | 'normal' | 'large';
   showDesktopIcons: boolean;

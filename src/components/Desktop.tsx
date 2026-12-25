@@ -99,6 +99,7 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
     h: typeof window !== 'undefined' ? window.innerHeight : 800,
   }));
   const [dragOver, setDragOver] = useState(false);
+  const [customWpUrl, setCustomWpUrl] = useState<string | null>(null);
   const [marquee, setMarquee] = useState<{
     x: number;
     y: number;
@@ -109,6 +110,25 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
   const suppressClickRef = useRef<string | null>(null);
 
   const wallpaper = WALLPAPERS[settings.wallpaper] ?? WALLPAPERS.aurora;
+
+  useEffect(() => {
+    const wpPath = settings.customWallpaperPath;
+    if (!wpPath || !kernel.vfs.exists(wpPath)) {
+      setCustomWpUrl(null);
+      return;
+    }
+    let cancelled = false;
+    let created: string | null = null;
+    void kernel.vfs.readBlob(wpPath).then((blob) => {
+      if (cancelled || !blob) return;
+      created = URL.createObjectURL(blob);
+      setCustomWpUrl(created);
+    });
+    return () => {
+      cancelled = true;
+      if (created) URL.revokeObjectURL(created);
+    };
+  }, [settings.customWallpaperPath, vfsVersion]);
 
   // Reload icon positions whenever boot completes or layout changes (e.g., dragging from Dock)
   useEffect(() => {
@@ -753,7 +773,7 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
     <div
       ref={surfaceRef}
       tabIndex={0}
-      className={`desktop ${wallpaper.recommendedTheme === 'dark' ? 'desktop--dark-wp' : 'desktop--light-wp'} ${dragOver ? 'desktop--drop' : ''}`}
+      className={`desktop ${customWpUrl || wallpaper.recommendedTheme === 'dark' ? 'desktop--dark-wp' : 'desktop--light-wp'} ${dragOver ? 'desktop--drop' : ''}`}
       style={{ background: wallpaper.background }}
       onKeyDown={handleDesktopKeyDown}
       onContextMenu={openDesktopMenu}
@@ -775,6 +795,15 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
       }}
       onDrop={(e) => void handleDrop(e)}
     >
+      {customWpUrl && (
+        <img
+          src={customWpUrl}
+          alt=""
+          aria-hidden="true"
+          className="desktop__custom-wp"
+          style={{ objectFit: settings.customWallpaperFit ?? 'cover' }}
+        />
+      )}
       <div className="desktop__watermark" aria-hidden="true">
         <span>AKOS</span>
       </div>
