@@ -24,3 +24,7 @@ public/vm/*.iso
 public/vm/*.bin
 public/vm/*.wasm
 public/vm/alpine-*
+
+# Playwright output
+playwright-report/
+test-results/

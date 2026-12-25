@@ -232,7 +232,7 @@ function collectGuestTree(
     if (kind === S_IFDIR) {
       if (path.startsWith(`${HOME_ROOT}/.trash`)) return;
       dirs.add(path);
-      let children: string[] = [];
+      let children: string[];
       try {
         children = fs9p.GetChildren(id);
       } catch {

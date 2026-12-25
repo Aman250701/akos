@@ -145,7 +145,7 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
         appId: m.id,
       }));
 
-    let fileItems: DesktopItem[] = [];
+    let fileItems: DesktopItem[];
     try {
       const desktopDir = kernel.vfs.readdir('/home/user/Desktop');
       fileItems = desktopDir.map((node) => ({
