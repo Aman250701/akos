@@ -2132,10 +2132,10 @@
 .desktop-widget {
   padding: 12px 14px;
   border-radius: 14px;
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(var(--glass-blur));
-  box-shadow: var(--shadow-sm);
+  background: var(--surface-window);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(var(--blur-strength));
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -2208,16 +2208,16 @@
 
 .onboarding-card {
   position: fixed;
-  left: 16px;
+  right: 18px;
   bottom: 84px;
-  width: min(300px, calc(100vw - 32px));
+  width: min(300px, calc(100vw - 36px));
   padding: 12px;
   border-radius: 14px;
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  backdrop-filter: blur(var(--glass-blur));
-  box-shadow: var(--shadow-lg);
-  z-index: 30;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(var(--blur-strength));
+  box-shadow: var(--shadow-window);
+  z-index: 40;
   display: flex;
   flex-direction: column;
   gap: 8px;
@@ -2288,9 +2288,10 @@
   gap: 8px;
   padding: 8px 12px;
   border-radius: 12px;
-  background: var(--surface-panel);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--shadow-lg);
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(var(--blur-strength));
+  box-shadow: var(--shadow-window);
   font-size: 12.5px;
   color: var(--text-primary);
 }

@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowLeftRight,
+  Code2,
   Columns2,
   Download,
   Eye,
@@ -21,6 +23,7 @@ import {
 import { CodeMirrorEditor, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
 import { detectLanguageLabel } from '../components/codeLanguages';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { DiffModal } from '../components/DiffModal';
 import { computeLineDiff } from './editor/diff';
 import { EditorTreeBranch } from './editor/EditorTreeBranch';
 import { MarkdownPreview } from './editor/MarkdownPreview';
@@ -219,6 +222,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [showHistory, setShowHistory] = useState(false);
+  const [showDiff, setShowDiff] = useState(false);
   const [revisions, setRevisions] = useState<FileRevision[]>([]);
   const [diffRevId, setDiffRevId] = useState<string | null>(null);
   const [showQuickOpen, setShowQuickOpen] = useState(false);
@@ -627,7 +631,9 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       await kernel.linux.syncVfsToGuest(true);
     }
     kernel.openApp('terminal', { tab: 'linux' });
-    kernel.linux.runCommand(cmd);
+    // Wrap command so LinuxVmManager emits a clean exit-code notification via hidden OSC 9
+    const wrapped = `( ${cmd} ); printf '\\033]9;AKOS_''EXIT:%s\\007' "$?"`;
+    kernel.linux.runCommand(wrapped);
     kernel.notify('Running in Linux', basename(activeTab.filePath), 'info', 'terminal');
   };
 
@@ -794,6 +800,26 @@ export function Editor({ win, vfsVersion }: EditorProps) {
             <span>Run in Linux</span>
           </button>
         )}
+        {activeTab?.filePath && !isLocalPath(activeTab.filePath) && /\.html?$/i.test(activeTab.filePath) && (
+          <button
+            type="button"
+            className="tool-btn"
+            onClick={() => kernel.openApp('playground', { filePath: activeTab.filePath! })}
+            title="Preview this HTML file inside Web Playground"
+          >
+            <Code2 size={13} />
+            <span>Playground</span>
+          </button>
+        )}
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => setShowDiff(true)}
+          title="Compare two files side by side"
+        >
+          <ArrowLeftRight size={13} />
+          <span>Compare</span>
+        </button>
         <div className="explorer__spacer" />
         {activeTab?.filePath && !isLocalPath(activeTab.filePath) && (
           <button
@@ -1195,6 +1221,15 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           {langLabel} · {tabSize}sp · Ln {linesCount} · {wordsCount}w · {content.length}c
         </span>
       </footer>
+
+      {showDiff && (
+        <DiffModal
+          initialLeft={
+            activeTab?.filePath && !isLocalPath(activeTab.filePath) ? activeTab.filePath : undefined
+          }
+          onClose={() => setShowDiff(false)}
+        />
+      )}
 
       {confirmCloseTabId && (() => {
         const closing = tabs.find((t) => t.id === confirmCloseTabId);

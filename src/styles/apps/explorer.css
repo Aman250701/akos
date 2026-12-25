@@ -63,6 +63,19 @@
   gap: 6px;
   padding: 6px 10px;
   border-bottom: 1px solid var(--border-subtle);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.explorer__toolbar::-webkit-scrollbar,
+.explorer__actions::-webkit-scrollbar {
+  display: none;
+}
+
+.explorer__toolbar > *,
+.explorer__actions > * {
+  flex-shrink: 0;
 }
 
 .explorer__nav-btns {

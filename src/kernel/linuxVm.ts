@@ -592,7 +592,17 @@ export class LinuxVmManager {
       if (this.inOscEscape) {
         if (b === 0x07) {
           this.inOscEscape = false;
-          if (!this.oscBuffer.startsWith('AKOS_IP:')) {
+          if (this.oscBuffer.startsWith('AKOS_EXIT:')) {
+            const rawCode = this.oscBuffer.slice('AKOS_EXIT:'.length);
+            if (/^\d+$/.test(rawCode)) {
+              const code = Number(rawCode);
+              this.onNotify(
+                code === 0 ? 'Linux command finished' : `Command exited (${code})`,
+                code === 0 ? 'Completed with exit code 0.' : `Exited with status ${code}.`,
+                code === 0 ? 'success' : 'warning',
+              );
+            }
+          } else if (!this.oscBuffer.startsWith('AKOS_IP:')) {
             visible.push(0x1b, 0x5d);
             for (let k = 0; k < this.oscBuffer.length; k++) visible.push(this.oscBuffer.charCodeAt(k));
             visible.push(0x07);

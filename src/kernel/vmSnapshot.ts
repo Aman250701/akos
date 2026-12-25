@@ -187,10 +187,19 @@ export async function loadCachedSnapshotBuffer(
       rawBytes = new Uint8Array(await res.arrayBuffer());
     }
 
-    // Cache the compressed bytes for near-instant repeat visits (0 MB transfer)
+    // Cache the compressed bytes for near-instant repeat visits and evict older snapshot SHAs
     if (hasCache && rawBytes.byteLength > 0) {
       try {
         const cache = await caches.open(VM_CACHE_NAME);
+        const existingKeys = await cache.keys();
+        await Promise.all(
+          existingKeys
+            .filter((req) => {
+              const u = new URL(req.url);
+              return u.pathname === SNAPSHOT_PATH && `${u.pathname}${u.search}` !== cacheKey;
+            })
+            .map((req) => cache.delete(req)),
+        );
         const cacheCopy = new Uint8Array(rawBytes.byteLength);
         cacheCopy.set(rawBytes);
         await cache.put(

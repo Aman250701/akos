@@ -234,6 +234,13 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
       },
       {
         kind: 'action',
+        id: 'act-compare',
+        title: 'Compare Files (Diff)',
+        subtitle: 'Compare two text files in /home/user line by line',
+        run: () => window.dispatchEvent(new CustomEvent('akos:open-diff')),
+      },
+      {
+        kind: 'action',
         id: 'act-storage',
         title: 'Open Storage Analyzer',
         subtitle: 'Inspect VFS folder usage and VM snapshot cache',

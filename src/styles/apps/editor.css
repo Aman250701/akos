@@ -414,3 +414,84 @@
   text-align: left;
 }
 .md-table th { background: var(--surface-card); font-weight: 600; }
+
+/* ── File Diff / Compare Modal ────────────────────────────── */
+.diff-modal {
+  width: min(700px, 94vw);
+  max-height: 84vh;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.diff-modal__pickers {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 8px;
+  align-items: end;
+}
+
+.diff-modal__pickers label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.diff-modal__pickers select {
+  height: 30px;
+  padding: 0 8px;
+  border-radius: 8px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.diff-modal__view {
+  flex: 1;
+  min-height: 180px;
+  max-height: 440px;
+  overflow: auto;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+  padding: 6px 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+}
+
+.diff-row {
+  display: flex;
+  gap: 8px;
+  padding: 1px 10px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.diff-row__sig {
+  width: 12px;
+  flex-shrink: 0;
+  user-select: none;
+  opacity: 0.75;
+}
+
+.diff-row--add {
+  background: rgba(52, 211, 153, 0.14);
+  color: #6ee7b7;
+}
+
+.diff-row--del {
+  background: rgba(251, 113, 133, 0.14);
+  color: #fda4af;
+}
+
+:root[data-theme='light'] .diff-row--add {
+  color: #065f46;
+}
+
+:root[data-theme='light'] .diff-row--del {
+  color: #9f1239;
+}

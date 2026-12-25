@@ -350,3 +350,8 @@
   border-radius: 999px;
   display: inline-block;
 }
+
+.setting-row > :first-child {
+  flex: 1;
+  min-width: 180px;
+}

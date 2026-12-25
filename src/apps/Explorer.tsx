@@ -594,6 +594,18 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                   },
                 ]
               : []),
+            ...(!/\.(png|jpg|jpeg|webp|gif|pdf|zip|gz|tgz|wasm|bin|mp3|mp4|webm|ogg)$/i.test(node.name)
+              ? [
+                  {
+                    id: 'compare-file',
+                    label: 'Compare with…',
+                    onSelect: () =>
+                      window.dispatchEvent(
+                        new CustomEvent('akos:open-diff', { detail: { left: node.path } }),
+                      ),
+                  },
+                ]
+              : []),
             {
               id: 'download',
               label: 'Download to PC',

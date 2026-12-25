@@ -10,6 +10,7 @@ import { ControlCenter } from './components/ControlCenter';
 import { Desktop } from './components/Desktop';
 import { Dock } from './components/Dock';
 import { Launcher } from './components/Launcher';
+import { DiffModal } from './components/DiffModal';
 import { MobileFullscreenPrompt } from './components/MobileFullscreenPrompt';
 import { Notifications } from './components/Notifications';
 import { OnboardingCard } from './components/OnboardingCard';
@@ -106,13 +107,22 @@ export function App() {
   const [switcherWins, setSwitcherWins] = useState<WindowState[]>([]);
   const [switcherIdx, setSwitcherIdx] = useState(0);
   const [swUpdateReady, setSwUpdateReady] = useState(false);
+  const [diffModal, setDiffModal] = useState<{ left?: string } | null>(null);
   const switcherRef = useRef({ open: false, wins: [] as WindowState[], idx: 0 });
   switcherRef.current = { open: switcherOpen, wins: switcherWins, idx: switcherIdx };
 
   useEffect(() => {
     const onSwUpdate = () => setSwUpdateReady(true);
+    const onOpenDiff = (e: Event) => {
+      const detail = (e as CustomEvent<{ left?: string }>).detail;
+      setDiffModal({ left: detail?.left });
+    };
     window.addEventListener('akos:sw-update', onSwUpdate);
-    return () => window.removeEventListener('akos:sw-update', onSwUpdate);
+    window.addEventListener('akos:open-diff', onOpenDiff);
+    return () => {
+      window.removeEventListener('akos:sw-update', onSwUpdate);
+      window.removeEventListener('akos:open-diff', onOpenDiff);
+    };
   }, []);
 
   // Track virtual keyboard inset on iPad/mobile via visualViewport
@@ -349,6 +359,9 @@ export function App() {
                 Later
               </button>
             </div>
+          )}
+          {diffModal && (
+            <DiffModal initialLeft={diffModal.left} onClose={() => setDiffModal(null)} />
           )}
           <MobileFullscreenPrompt booted={state.booted} />
         </>
