@@ -730,7 +730,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
   async writeBlob(
     path: string,
     blob: Blob,
-    options?: { cwd?: string; mimeType?: string; silent?: boolean },
+    options?: { cwd?: string; mimeType?: string; silent?: boolean; source?: 'guest' },
   ): Promise<VfsNode> {
     const norm = normalizePath(path, options?.cwd ?? '/');
     const parent = dirname(norm);
@@ -764,7 +764,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     this.memBlobs.set(norm, blob);
     await this.persistNode(node, blob);
     if (!options?.silent) {
-      this.bus.emit('vfs:change', { path: norm, op: 'write' });
+      this.bus.emit('vfs:change', { path: norm, op: 'write', source: options?.source });
     }
     return { ...node };
   }
@@ -772,7 +772,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
   async writeFile(
     path: string,
     content: string,
-    options?: { cwd?: string; mimeType?: string; silent?: boolean },
+    options?: { cwd?: string; mimeType?: string; silent?: boolean; source?: 'guest' },
   ): Promise<VfsNode> {
     // Route base64 binary payloads into the lazy IndexedDB blobs store automatically
     if (isBase64DataUrl(content)) {
@@ -812,7 +812,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     if (hadBlob) this.memBlobs.delete(norm);
     await this.persistNode(node, undefined, hadBlob);
     if (!options?.silent) {
-      this.bus.emit('vfs:change', { path: norm, op: 'write' });
+      this.bus.emit('vfs:change', { path: norm, op: 'write', source: options?.source });
     }
     return { ...node };
   }
@@ -827,7 +827,12 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     return this.writeFile(norm, nextContent);
   }
 
-  async mkdir(path: string, recursive = false, cwd = '/'): Promise<VfsNode> {
+  async mkdir(
+    path: string,
+    recursive = false,
+    cwd = '/',
+    options?: { source?: 'guest' },
+  ): Promise<VfsNode> {
     const norm = normalizePath(path, cwd);
     if (this.nodes.has(norm)) {
       const existing = this.nodes.get(norm)!;
@@ -841,17 +846,22 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     const parent = dirname(norm);
     if (!this.nodes.has(parent)) {
       if (!recursive) throw new Error(`Parent directory does not exist: ${parent}`);
-      await this.mkdir(parent, true);
+      await this.mkdir(parent, true, '/', options);
     }
 
     const node = this.makeNode(norm, 'directory');
     this.nodes.set(norm, node);
     await this.persistNode(node);
-    this.bus.emit('vfs:change', { path: norm, op: 'mkdir' });
+    this.bus.emit('vfs:change', { path: norm, op: 'mkdir', source: options?.source });
     return { ...node };
   }
 
-  async delete(path: string, recursive = false, cwd = '/'): Promise<void> {
+  async delete(
+    path: string,
+    recursive = false,
+    cwd = '/',
+    options?: { source?: 'guest' },
+  ): Promise<void> {
     const norm = normalizePath(path, cwd);
     if (norm === '/') throw new Error('Cannot remove root directory /');
     const node = this.nodes.get(norm);
@@ -878,7 +888,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     this.memBlobs.delete(norm);
     deletedPaths.push(norm);
     await this.applyDbBatch([], deletedPaths, [], blobDeletes);
-    this.bus.emit('vfs:change', { path: norm, op: 'delete' });
+    this.bus.emit('vfs:change', { path: norm, op: 'delete', source: options?.source });
   }
 
   async rename(srcPath: string, dstPath: string, cwd = '/'): Promise<VfsNode> {

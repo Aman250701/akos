@@ -167,6 +167,7 @@ export interface KernelEventMap {
     path: string;
     prevPath?: string;
     op: 'write' | 'mkdir' | 'delete' | 'rename' | 'copy' | 'reset';
+    source?: 'guest';
   };
   'proc:change': { processes: ProcessInfo[] };
   'settings:change': { settings: OsSettings };

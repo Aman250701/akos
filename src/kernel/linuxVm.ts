@@ -95,12 +95,43 @@ interface Fs9pInode {
   mtime?: number;
 }
 
-interface Fs9pLike {
+export interface Fs9pLike {
   inodes: Record<number, Fs9pInode>;
-  SearchPath(path: string): { id: number; parentid: number; name: string };
+  SearchPath(path: string): { id: number; parentid: number; name?: string };
   CreateDirectory(name: string, parentid: number): number;
   GetChildren(parentid: number): string[];
-  DeleteNode(path: string): void;
+  Unlink(parentid: number, name: string): number;
+}
+
+/**
+ * Recursively remove a file or directory from v86's in-memory 9P filesystem.
+ * Avoids `fs9p.DeleteNode()`, which fails in v86 0.5.494 because `SearchPath()`
+ * leaves `name` undefined when the target inode already exists.
+ */
+export function deleteGuestPath(fs9p: Fs9pLike, targetPath: string): boolean {
+  const norm = targetPath.length > 1 ? targetPath.replace(/\/+$/, '') : targetPath;
+  if (!norm || norm === '/') return false;
+  const found = fs9p.SearchPath(norm);
+  if (!found || found.id < 0 || found.parentid < 0) return false;
+  const inode = fs9p.inodes[found.id];
+  if (!inode) return false;
+
+  if ((inode.mode & S_IFMT) === S_IFDIR) {
+    let children: string[];
+    try {
+      children = fs9p.GetChildren(found.id) ?? [];
+    } catch {
+      children = [];
+    }
+    for (const child of children) {
+      if (child === '.' || child === '..') continue;
+      deleteGuestPath(fs9p, `${norm}/${child}`);
+    }
+  }
+
+  const name = norm.slice(norm.lastIndexOf('/') + 1);
+  if (!name) return false;
+  return fs9p.Unlink(found.parentid, name) === 0;
 }
 
 type StateListener = () => void;
@@ -282,8 +313,9 @@ export class LinuxVmManager {
 
   private knownGuestFiles = new Map<string, string>();
   private knownGuestDirs = new Set<string>();
+  private pendingDeletePaths = new Set<string>();
   private ignoreGuestWrites = false;
-  private ignoreVfsEvents = false;
+  private vfsMutationSeq = 0;
   private syncTimer: number | null = null;
   private pullDebounce: number | null = null;
   private vfsUnsub: (() => void) | null = null;
@@ -968,9 +1000,11 @@ export class LinuxVmManager {
   private enableLiveSync(): void {
     this.disableLiveSync();
 
-    this.vfsUnsub = this.bus.on('vfs:change', ({ path, prevPath, op }) => {
-      if (this.ignoreVfsEvents || !this.emulator) return;
+    this.vfsUnsub = this.bus.on('vfs:change', ({ path, prevPath, op, source }) => {
+      if (source === 'guest' || !this.emulator) return;
+      this.vfsMutationSeq += 1;
       if (op === 'reset' || path === '/' || path === HOME_ROOT) {
+        this.pendingDeletePaths.clear();
         void this.syncVfsToGuest(true);
         return;
       }
@@ -980,9 +1014,15 @@ export class LinuxVmManager {
         prevPath.startsWith(`${HOME_ROOT}/`) &&
         !prevPath.startsWith(`${HOME_ROOT}/.trash`)
       ) {
+        this.pendingDeletePaths.add(prevPath);
         void this.pushPathToGuest(prevPath, true);
       }
       if (path.startsWith(`${HOME_ROOT}/`) && !path.startsWith(`${HOME_ROOT}/.trash`)) {
+        if (op === 'delete') {
+          this.pendingDeletePaths.add(path);
+        } else {
+          this.pendingDeletePaths.delete(path);
+        }
         void this.pushPathToGuest(path, op === 'delete');
       }
     });
@@ -1027,9 +1067,11 @@ export class LinuxVmManager {
     try {
       if (isDelete) {
         try {
-          fs9p.DeleteNode(path);
-        } catch {
-          // Node may already be absent in guest
+          deleteGuestPath(fs9p, path);
+        } catch (err) {
+          logDiagnostic('vm:9p-delete', err);
+        } finally {
+          this.pendingDeletePaths.delete(path);
         }
         for (const f of [...this.knownGuestFiles.keys()]) {
           if (f === path || f.startsWith(`${path}/`)) this.knownGuestFiles.delete(f);
@@ -1200,9 +1242,9 @@ export class LinuxVmManager {
       for (const guestFile of currentTree.files.keys()) {
         if (!validFiles.has(guestFile)) {
           try {
-            fs9p.DeleteNode(guestFile);
-          } catch {
-            // Ignore unlink failure
+            deleteGuestPath(fs9p, guestFile);
+          } catch (err) {
+            logDiagnostic('vm:9p-delete', err);
           }
         }
       }
@@ -1210,9 +1252,9 @@ export class LinuxVmManager {
         if (guestDir === HOME_ROOT) continue;
         if (!validDirs.has(guestDir)) {
           try {
-            fs9p.DeleteNode(guestDir);
-          } catch {
-            // Ignore rmdir failure
+            deleteGuestPath(fs9p, guestDir);
+          } catch (err) {
+            logDiagnostic('vm:9p-delete', err);
           }
         }
       }
@@ -1252,31 +1294,43 @@ export class LinuxVmManager {
     if (!emu || !fs9p || this.ignoreGuestWrites || this.reconciling) return 0;
 
     this.reconciling = true;
-    this.ignoreVfsEvents = true;
+    const startSeq = this.vfsMutationSeq;
     let changed = 0;
+
+    const isPendingDelete = (p: string): boolean => {
+      for (const del of this.pendingDeletePaths) {
+        if (p === del || p.startsWith(`${del}/`)) return true;
+      }
+      return false;
+    };
 
     try {
       const nextTree = collectGuestTree(fs9p, HOME_ROOT);
       if (!nextTree.dirs.has(HOME_ROOT)) return 0;
 
       for (const dir of [...nextTree.dirs].sort((a, b) => a.length - b.length)) {
-        if (dir === HOME_ROOT) continue;
+        if (dir === HOME_ROOT || isPendingDelete(dir)) continue;
         if (!this.vfs.exists(dir)) {
-          await this.vfs.mkdir(dir, true);
+          await this.vfs.mkdir(dir, true, '/', { source: 'guest' });
           changed += 1;
         }
       }
 
       const pullFailures: string[] = [];
       for (const [path, sig] of nextTree.files.entries()) {
+        if (isPendingDelete(path)) continue;
         const prevSig = this.knownGuestFiles.get(path);
         if (prevSig === sig) continue;
         try {
           const bytes = await emu.read_file(path);
+          if (isPendingDelete(path)) continue;
           const decoded = decodeGuestBytesToVfs(path, bytes);
           const existing = this.vfs.stat(path);
           if (!existing || existing.content !== decoded.content) {
-            await this.vfs.writeFile(path, decoded.content, { mimeType: decoded.mimeType });
+            await this.vfs.writeFile(path, decoded.content, {
+              mimeType: decoded.mimeType,
+              source: 'guest',
+            });
             changed += 1;
           }
         } catch {
@@ -1287,7 +1341,7 @@ export class LinuxVmManager {
       for (const oldFile of this.knownGuestFiles.keys()) {
         if (!nextTree.files.has(oldFile) && this.vfs.exists(oldFile)) {
           try {
-            await this.vfs.delete(oldFile, false);
+            await this.vfs.delete(oldFile, false, '/', { source: 'guest' });
             changed += 1;
           } catch {
             // Ignore delete error
@@ -1299,7 +1353,7 @@ export class LinuxVmManager {
         if (oldDir === HOME_ROOT) continue;
         if (!nextTree.dirs.has(oldDir) && this.vfs.exists(oldDir)) {
           try {
-            await this.vfs.delete(oldDir, true);
+            await this.vfs.delete(oldDir, true, '/', { source: 'guest' });
             changed += 1;
           } catch {
             // Ignore delete error
@@ -1307,8 +1361,10 @@ export class LinuxVmManager {
         }
       }
 
-      this.knownGuestFiles = nextTree.files;
-      this.knownGuestDirs = nextTree.dirs;
+      if (this.vfsMutationSeq === startSeq) {
+        this.knownGuestFiles = nextTree.files;
+        this.knownGuestDirs = nextTree.dirs;
+      }
 
       if (changed > 0 || !silent || pullFailures.length > 0) {
         this.setState({
@@ -1331,7 +1387,6 @@ export class LinuxVmManager {
         );
       }
     } finally {
-      this.ignoreVfsEvents = false;
       this.reconciling = false;
     }
 
