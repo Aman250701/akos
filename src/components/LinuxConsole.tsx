@@ -15,9 +15,36 @@ import {
 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { NETWORK_PRESETS } from '../kernel/linuxVm';
+import type { ThemeMode } from '../kernel/types';
 import { DiagnosticsModal } from './DiagnosticsModal';
+import {
+  resolveTerminalFont,
+  resolveTerminalTheme,
+  type TerminalFontId,
+  type TerminalSchemeId,
+} from './terminalThemes';
 
-export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
+export interface LinuxConsoleActions {
+  copySelection: () => Promise<void>;
+  pasteClipboard: () => Promise<void>;
+  focus: () => void;
+}
+
+interface LinuxConsoleProps {
+  fontSize?: number;
+  fontFamily?: TerminalFontId;
+  colorScheme?: TerminalSchemeId;
+  systemTheme?: ThemeMode;
+  onActionsReady?: (actions: LinuxConsoleActions | null) => void;
+}
+
+export function LinuxConsole({
+  fontSize = 12.5,
+  fontFamily = 'cascadia',
+  colorScheme = 'auto',
+  systemTheme = 'dark',
+  onActionsReady,
+}: LinuxConsoleProps) {
   const vm = useSyncExternalStore(
     kernel.linux.subscribe,
     kernel.linux.getSnapshot,
@@ -43,25 +70,13 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
     const container = hostRef.current;
     if (!container) return;
 
+    const resolvedTheme = resolveTerminalTheme(colorScheme, systemTheme);
     const term = new XTerm({
       cursorBlink: true,
       fontSize,
       lineHeight: 1.3,
-      fontFamily: "'Cascadia Code', 'JetBrains Mono', ui-monospace, Menlo, Consolas, monospace",
-      theme: {
-        background: '#060a12',
-        foreground: '#e2e8f0',
-        cursor: '#38bdf8',
-        selectionBackground: 'rgba(56, 189, 248, 0.28)',
-        black: '#0f172a',
-        red: '#fb7185',
-        green: '#34d399',
-        yellow: '#fbbf24',
-        blue: '#38bdf8',
-        magenta: '#c084fc',
-        cyan: '#2dd4bf',
-        white: '#f1f5f9',
-      },
+      fontFamily: resolveTerminalFont(fontFamily),
+      theme: resolvedTheme,
       scrollback: 2500,
     });
     const fit = new FitAddon();
@@ -69,6 +84,52 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
     term.open(container);
     termRef.current = term;
     fitRef.current = fit;
+
+    const copySelection = async () => {
+      const sel = term.getSelection();
+      if (!sel) {
+        kernel.notify('Nothing selected', 'Select text in Alpine Linux before copying.', 'info', 'terminal');
+        return;
+      }
+      try {
+        await navigator.clipboard.writeText(sel);
+        kernel.notify('Copied selection', 'Copied terminal text to clipboard.', 'success', 'terminal');
+      } catch {
+        kernel.notify('Copy failed', 'Clipboard access denied.', 'warning', 'terminal');
+      }
+    };
+
+    const pasteClipboard = async () => {
+      try {
+        const text = await navigator.clipboard.readText();
+        if (text) kernel.linux.sendInput(text);
+        term.focus();
+      } catch {
+        kernel.notify('Paste failed', 'Clipboard access denied.', 'warning', 'terminal');
+      }
+    };
+
+    onActionsReady?.({
+      copySelection,
+      pasteClipboard,
+      focus: () => term.focus(),
+    });
+
+    // Support Ctrl+Shift+C / Ctrl+Shift+V copy & paste inside Alpine xterm
+    term.attachCustomKeyEventHandler((ev) => {
+      if (ev.type === 'keydown' && ev.ctrlKey && ev.shiftKey) {
+        const k = ev.key.toLowerCase();
+        if (k === 'c') {
+          void copySelection();
+          return false;
+        }
+        if (k === 'v') {
+          void pasteClipboard();
+          return false;
+        }
+      }
+      return true;
+    });
 
     const buffered = kernel.linux.getBufferedBytes();
     if (buffered.length > 0) {
@@ -102,6 +163,7 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
     term.focus();
 
     return () => {
+      onActionsReady?.(null);
       ro.disconnect();
       dataDispose.dispose();
       unsubSerial();
@@ -116,12 +178,16 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
     const term = termRef.current;
     if (!term) return;
     term.options.fontSize = fontSize;
+    term.options.fontFamily = resolveTerminalFont(fontFamily);
+    term.options.theme = resolveTerminalTheme(colorScheme, systemTheme);
     try {
       fitRef.current?.fit();
     } catch {
       // Container may not be visible
     }
-  }, [fontSize]);
+  }, [fontSize, fontFamily, colorScheme, systemTheme]);
+
+  const activeTheme = resolveTerminalTheme(colorScheme, systemTheme);
 
   const sabOk = typeof SharedArrayBuffer !== 'undefined';
   const coiOk = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
@@ -130,12 +196,23 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
   return (
     <div className="linux-pane">
       {active && (
-        <div className="linux-toolbar">
-          <span className={`pill pill--${vm.status === 'running' ? 'ok' : 'amber'}`}>
+        <div className="linux-toolbar" role="toolbar" aria-label="Alpine Linux VM controls">
+          <span
+            className={`pill pill--${vm.status === 'running' ? 'ok' : 'amber'}`}
+            title={
+              vm.status === 'running'
+                ? vm.bootMode === 'snapshot'
+                  ? 'Alpine Linux 3.25 restored from pre-booted snapshot'
+                  : 'Alpine Linux 3.25 live VM'
+                : vm.bootMode === 'snapshot'
+                  ? 'Restoring snapshot…'
+                  : 'Booting Alpine Linux…'
+            }
+          >
             {vm.status === 'running'
               ? vm.bootMode === 'snapshot'
-                ? 'Alpine 3.25 · fast'
-                : 'Alpine 3.25 Live'
+                ? '3.25 · fast'
+                : '3.25 Live'
               : vm.bootMode === 'snapshot'
                 ? 'Restoring…'
                 : 'Booting…'}
@@ -143,9 +220,9 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
           {vm.autoSyncActive && (
             <span
               className="pill pill--muted"
-              title="Two-way sync active across all of /home/user"
+              title="Two-way 9P sync active across /home/user"
             >
-              Auto-Sync · {vm.syncedFileCount}
+              Sync · {vm.syncedFileCount}
             </span>
           )}
           {vm.relayUrl && (
@@ -157,13 +234,13 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
                     ? 'amber'
                     : 'muted'
               }`}
-              title={`Relay: ${vm.relayUrl}`}
+              title={`eth0 relay: ${vm.relayUrl}`}
             >
               {vm.networkState === 'connected' && vm.eth0Ip
-                ? `eth0 · ${vm.eth0Ip}`
+                ? vm.eth0Ip
                 : vm.networkState === 'connecting'
-                  ? 'eth0 · DHCP…'
-                  : 'eth0 · offline'}
+                  ? 'DHCP…'
+                  : 'offline'}
             </span>
           )}
           {vm.apkState !== 'idle' && (
@@ -178,90 +255,96 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
               title="Alpine package index status"
             >
               {vm.apkState === 'ready'
-                ? 'apk ready'
+                ? 'apk ok'
                 : vm.apkState === 'updating'
-                  ? 'apk updating…'
-                  : 'apk error'}
+                  ? 'apk…'
+                  : 'apk err'}
             </span>
           )}
           {vm.syncError && (
             <span className="pill pill--amber" title={vm.syncError}>
-              Sync issue
+              Sync err
             </span>
           )}
-          {vm.progressText && <span className="linux-progress">{vm.progressText}</span>}
+          {vm.progressText && (
+            <span className="linux-progress" title={vm.progressText}>
+              {vm.progressText}
+            </span>
+          )}
           <div className="explorer__spacer" />
           <button
             type="button"
-            className="tool-btn"
+            className="tool-btn tool-btn--icon"
             onClick={() => setShowDiag(true)}
             title="View system and VM diagnostics"
+            aria-label="Diagnostics"
           >
             <Activity size={13} />
           </button>
           {vm.relayUrl && (
             <button
               type="button"
-              className="tool-btn"
+              className="tool-btn tool-btn--icon"
               disabled={vm.status !== 'running'}
               onClick={() => {
                 kernel.linux.bringUpNetwork();
                 termRef.current?.focus();
               }}
               title="Bring up eth0 and request DHCP lease"
+              aria-label="Net Up"
             >
               <Wifi size={13} />
-              <span>Net Up</span>
             </button>
           )}
           <button
             type="button"
-            className="tool-btn"
+            className="tool-btn tool-btn--icon"
             disabled={vm.status !== 'running'}
             onClick={() => {
               kernel.linux.mountBridge();
               termRef.current?.focus();
             }}
-            title="Ensure host9p is mounted at /mnt and cd to /mnt/home/user"
+            title="Mount host9p at /mnt and cd to /mnt/home/user"
+            aria-label="Open /mnt"
           >
             <HardDrive size={13} />
-            <span>Open /mnt</span>
           </button>
           <button
             type="button"
-            className="tool-btn"
+            className="tool-btn tool-btn--icon"
             disabled={vm.status !== 'running'}
             onClick={() => void kernel.linux.syncVfsToGuest(false)}
             title="Push all of /home/user into host9p"
+            aria-label="Sync VFS"
           >
             <ArrowUpFromLine size={13} />
-            <span>Sync VFS</span>
           </button>
           <button
             type="button"
-            className="tool-btn"
+            className="tool-btn tool-btn--icon"
             disabled={vm.status !== 'running'}
             onClick={() => void kernel.linux.pullGuestToVfs()}
             title="Pull changes from /mnt/home/user back into AKOS VFS"
+            aria-label="Pull from Linux"
           >
             <ArrowDownToLine size={13} />
-            <span>Pull</span>
           </button>
           <button
             type="button"
-            className="tool-btn"
+            className="tool-btn tool-btn--icon"
             onClick={() => void kernel.linux.restart()}
             title="Reboot Linux VM"
+            aria-label="Reboot VM"
           >
             <RotateCcw size={13} />
           </button>
           <button
             type="button"
-            className="tool-btn tool-btn--danger"
+            className="tool-btn tool-btn--danger tool-btn--compact"
             onClick={() => void kernel.linux.stop()}
             title="Shut down Linux VM"
           >
-            <Square size={12} />
+            <Square size={11} />
             <span>Stop</span>
           </button>
         </div>
@@ -271,6 +354,7 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
         <div
           ref={hostRef}
           className="xterm-host"
+          style={{ background: activeTheme.background }}
           onClick={() => termRef.current?.focus()}
         />
       ) : (

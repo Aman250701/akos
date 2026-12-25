@@ -8,6 +8,15 @@ import {
   Terminal as TerminalIcon,
   X,
 } from 'lucide-react';
+import type { LinuxConsoleActions } from '../components/LinuxConsole';
+import {
+  TERMINAL_FONTS,
+  TERMINAL_SCHEMES,
+  resolveTerminalFont,
+  resolveTerminalTheme,
+  type TerminalFontId,
+  type TerminalSchemeId,
+} from '../components/terminalThemes';
 import { kernel } from '../kernel/kernel';
 import { shouldDelegateToLinux } from '../kernel/linuxCommands';
 import { runShellCommand, tabComplete, type ShellOutputLine } from '../kernel/shell';
@@ -19,6 +28,8 @@ const LinuxConsole = lazy(() =>
 
 const HISTORY_PATH = '/etc/akos/shell-history.json';
 const FONT_SIZE_KEY = 'akos_term_font_size';
+const FONT_FAMILY_KEY = 'akos_term_font_family';
+const SCHEME_KEY = 'akos_term_scheme';
 const MAX_HISTORY = 200;
 
 interface TerminalProps {
@@ -69,6 +80,26 @@ function loadFontSize(): number {
   return 12.5;
 }
 
+function loadFontFamily(): TerminalFontId {
+  try {
+    const raw = window.localStorage.getItem(FONT_FAMILY_KEY) as TerminalFontId | null;
+    if (raw && TERMINAL_FONTS.some((f) => f.id === raw)) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'cascadia';
+}
+
+function loadScheme(): TerminalSchemeId {
+  try {
+    const raw = window.localStorage.getItem(SCHEME_KEY) as TerminalSchemeId | null;
+    if (raw && TERMINAL_SCHEMES.some((s) => s.id === raw)) return raw;
+  } catch {
+    // Ignore storage errors
+  }
+  return 'auto';
+}
+
 function loadShellHistory(): string[] {
   try {
     if (!kernel.vfs.exists(HISTORY_PATH)) return [];
@@ -113,12 +144,16 @@ export function Terminal({ win }: TerminalProps) {
   const [quickShellOpen, setQuickShellOpen] = useState<boolean>(win.launchArgs?.tab === 'shell');
   const [activeSessionId, setActiveSessionId] = useState<string>(() => sessions[0].id);
   const [fontSize, setFontSize] = useState<number>(() => loadFontSize());
+  const [fontFamily, setFontFamily] = useState<TerminalFontId>(() => loadFontFamily());
+  const [colorScheme, setColorScheme] = useState<TerminalSchemeId>(() => loadScheme());
   const [history, setHistory] = useState<string[]>(() => loadShellHistory());
   const [reverseSearch, setReverseSearch] = useState<string | null>(null);
   const [reverseMatchIdx, setReverseMatchIdx] = useState(0);
 
   const endRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
+  const linuxActionsRef = useRef<LinuxConsoleActions | null>(null);
+  const lastCwdRef = useRef<string | undefined>(undefined);
 
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? sessions[0];
 
@@ -135,6 +170,16 @@ export function Terminal({ win }: TerminalProps) {
     }
   }, [win.launchArgs?.tab]);
 
+  // Forward Explorer/Desktop "Open in Terminal" cwd into Alpine Linux cleanly
+  useEffect(() => {
+    const cwd = win.launchArgs?.cwd;
+    if (!cwd || win.launchArgs?.tab === 'shell' || lastCwdRef.current === cwd) return;
+    lastCwdRef.current = cwd;
+    if (cwd.startsWith('/home/user')) {
+      kernel.linux.changeDirectory(cwd);
+    }
+  }, [win.launchArgs?.cwd, win.launchArgs?.tab]);
+
   useEffect(() => {
     endRef.current?.scrollIntoView({ block: 'end' });
   }, [activeSession.entries, activeSessionId]);
@@ -149,6 +194,24 @@ export function Terminal({ win }: TerminalProps) {
       }
       return next;
     });
+  };
+
+  const changeFontFamily = (next: TerminalFontId) => {
+    setFontFamily(next);
+    try {
+      window.localStorage.setItem(FONT_FAMILY_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
+  };
+
+  const changeScheme = (next: TerminalSchemeId) => {
+    setColorScheme(next);
+    try {
+      window.localStorage.setItem(SCHEME_KEY, next);
+    } catch {
+      // Ignore storage errors
+    }
   };
 
   const openQuickShell = () => {
@@ -491,6 +554,32 @@ export function Terminal({ win }: TerminalProps) {
               <span>Quick Shell</span>
             </button>
           )}
+          <select
+            className="term__select"
+            value={colorScheme}
+            onChange={(e) => changeScheme(e.target.value as TerminalSchemeId)}
+            aria-label="Terminal color scheme"
+            title="Terminal color scheme"
+          >
+            {TERMINAL_SCHEMES.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.label}
+              </option>
+            ))}
+          </select>
+          <select
+            className="term__select"
+            value={fontFamily}
+            onChange={(e) => changeFontFamily(e.target.value as TerminalFontId)}
+            aria-label="Terminal font family"
+            title="Terminal font family"
+          >
+            {TERMINAL_FONTS.map((f) => (
+              <option key={f.id} value={f.id}>
+                {f.label}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className="term__icon-action"
@@ -510,35 +599,52 @@ export function Terminal({ win }: TerminalProps) {
           >
             A+
           </button>
-          {activeMode === 'shell' && (
-            <>
-              <button
-                type="button"
-                className="term__icon-action"
-                onClick={() => void copySelectionOrLast()}
-                title="Copy selection or last command output"
-                aria-label="Copy output"
-              >
-                <Copy size={12} />
-              </button>
-              <button
-                type="button"
-                className="term__icon-action"
-                onClick={() => void pasteIntoShell()}
-                title="Paste from clipboard"
-                aria-label="Paste into shell"
-              >
-                <ClipboardPaste size={12} />
-              </button>
-            </>
-          )}
+          <button
+            type="button"
+            className="term__icon-action"
+            onClick={() =>
+              void (activeMode === 'linux'
+                ? linuxActionsRef.current?.copySelection()
+                : copySelectionOrLast())
+            }
+            title={
+              activeMode === 'linux'
+                ? 'Copy selection (Ctrl+Shift+C)'
+                : 'Copy selection or last command output'
+            }
+            aria-label="Copy output"
+          >
+            <Copy size={12} />
+          </button>
+          <button
+            type="button"
+            className="term__icon-action"
+            onClick={() =>
+              void (activeMode === 'linux'
+                ? linuxActionsRef.current?.pasteClipboard()
+                : pasteIntoShell())
+            }
+            title={
+              activeMode === 'linux'
+                ? 'Paste from clipboard (Ctrl+Shift+V)'
+                : 'Paste from clipboard'
+            }
+            aria-label="Paste into terminal"
+          >
+            <ClipboardPaste size={12} />
+          </button>
         </div>
       </div>
 
       {activeMode === 'shell' ? (
         <div
           className="term__viewport"
-          style={{ fontSize: `${fontSize}px` }}
+          style={{
+            fontSize: `${fontSize}px`,
+            fontFamily: resolveTerminalFont(fontFamily),
+            background: resolveTerminalTheme(colorScheme, settings.theme).background,
+            color: resolveTerminalTheme(colorScheme, settings.theme).foreground,
+          }}
           onClick={() => inputRef.current?.focus()}
         >
           {activeSession.entries.map((entry) => (
@@ -607,7 +713,15 @@ export function Terminal({ win }: TerminalProps) {
             </div>
           }
         >
-          <LinuxConsole fontSize={fontSize} />
+          <LinuxConsole
+            fontSize={fontSize}
+            fontFamily={fontFamily}
+            colorScheme={colorScheme}
+            systemTheme={settings.theme}
+            onActionsReady={(actions) => {
+              linuxActionsRef.current = actions;
+            }}
+          />
         </Suspense>
       )}
     </div>

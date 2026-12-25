@@ -1181,6 +1181,12 @@ export class LinuxVmManager {
     }
   }
 
+  changeDirectory(vfsPath: string): void {
+    if (!vfsPath || !vfsPath.startsWith(HOME_ROOT)) return;
+    const guestDir = `/mnt${vfsPath}`.replace(/'/g, "'\\''");
+    this.runCommand(`cd '${guestDir}'`);
+  }
+
   bringUpNetwork(): void {
     if (!this.emulator || this.state.status !== 'running') return;
     this.setState({
