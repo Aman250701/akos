@@ -4,11 +4,9 @@ import { Terminal as XTerm } from '@xterm/xterm';
 import '@xterm/xterm/css/xterm.css';
 import {
   Activity,
-  ArrowDownToLine,
-  ArrowUpFromLine,
   BookOpen,
   Cpu,
-  HardDrive,
+  MoreHorizontal,
   Play,
   RotateCcw,
   Square,
@@ -17,7 +15,8 @@ import {
 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { NETWORK_PRESETS } from '../kernel/linuxVm';
-import type { ThemeMode } from '../kernel/types';
+import type { ContextMenuEntry, ThemeMode } from '../kernel/types';
+import { ContextMenu } from './ContextMenu';
 import { DiagnosticsModal } from './DiagnosticsModal';
 import {
   resolveTerminalFont,
@@ -59,6 +58,7 @@ export function LinuxConsole({
   const [useCustomRelay, setUseCustomRelay] = useState(!isPresetRelay && Boolean(vm.relayUrl));
   const [showDiag, setShowDiag] = useState(false);
   const [showCheat, setShowCheat] = useState(false);
+  const [vmMenu, setVmMenu] = useState<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
     if (vm.status === 'idle' && vm.assetsReady === null) {
@@ -223,14 +223,6 @@ export function LinuxConsole({
                 ? 'Restoring…'
                 : 'Booting…'}
           </span>
-          {vm.autoSyncActive && (
-            <span
-              className="pill pill--muted"
-              title="Two-way 9P sync active across /home/user"
-            >
-              Sync · {vm.syncedFileCount}
-            </span>
-          )}
           {vm.relayUrl && (
             <span
               className={`pill pill--${
@@ -315,35 +307,17 @@ export function LinuxConsole({
           <button
             type="button"
             className="tool-btn tool-btn--icon"
-            disabled={vm.status !== 'running'}
-            onClick={() => {
-              kernel.linux.mountBridge();
-              termRef.current?.focus();
+            onClick={(e) => {
+              const rect = e.currentTarget.getBoundingClientRect();
+              setVmMenu((prev) =>
+                prev ? null : { x: Math.max(8, rect.right - 220), y: rect.bottom + 4 },
+              );
             }}
-            title="Mount host9p at /mnt and cd to /mnt/home/user"
-            aria-label="Open /mnt"
+            title="More VM & file-sync options"
+            aria-label="More VM options"
+            aria-expanded={Boolean(vmMenu)}
           >
-            <HardDrive size={13} />
-          </button>
-          <button
-            type="button"
-            className="tool-btn tool-btn--icon"
-            disabled={vm.status !== 'running'}
-            onClick={() => void kernel.linux.syncVfsToGuest(false)}
-            title="Push all of /home/user into host9p"
-            aria-label="Sync VFS"
-          >
-            <ArrowUpFromLine size={13} />
-          </button>
-          <button
-            type="button"
-            className="tool-btn tool-btn--icon"
-            disabled={vm.status !== 'running'}
-            onClick={() => void kernel.linux.pullGuestToVfs()}
-            title="Pull changes from /mnt/home/user back into AKOS VFS"
-            aria-label="Pull from Linux"
-          >
-            <ArrowDownToLine size={13} />
+            <MoreHorizontal size={14} />
           </button>
           <button
             type="button"
@@ -539,8 +513,8 @@ export function LinuxConsole({
                 </span>
               </div>
               <div className="linux-stat">
-                <span className="linux-stat__label">9P VFS Bridge (Live Two-Way)</span>
-                <span className="linux-stat__val mono">~/ &amp; /mnt/home/user ↔ /home/user</span>
+                <span className="linux-stat__label">Shared Files (Auto-Sync)</span>
+                <span className="linux-stat__val mono">~/ &amp; /mnt/home/user ↔ AKOS Files</span>
               </div>
             </div>
 
@@ -572,6 +546,54 @@ export function LinuxConsole({
             </div>
           </div>
         </div>
+      )}
+
+      {vmMenu && (
+        <ContextMenu
+          x={vmMenu.x}
+          y={vmMenu.y}
+          onClose={() => setVmMenu(null)}
+          entries={
+            [
+              {
+                id: 'sync-status',
+                label: vm.autoSyncActive
+                  ? `Auto-sync active (${vm.syncedFileCount} files)`
+                  : 'Auto-sync idle',
+                disabled: true,
+                onSelect: () => {},
+              },
+              {
+                id: 'mount-bridge',
+                label: 'Open /mnt/home/user',
+                disabled: vm.status !== 'running',
+                dividerBefore: true,
+                onSelect: () => {
+                  kernel.linux.mountBridge();
+                  termRef.current?.focus();
+                },
+              },
+              {
+                id: 'push-vfs',
+                label: 'Push AKOS Files to Linux',
+                disabled: vm.status !== 'running',
+                onSelect: () => void kernel.linux.syncVfsToGuest(false),
+              },
+              {
+                id: 'pull-vfs',
+                label: 'Pull Linux Files to AKOS',
+                disabled: vm.status !== 'running',
+                onSelect: () => void kernel.linux.pullGuestToVfs(),
+              },
+              {
+                id: 'diag',
+                label: 'Diagnostics & Sync Log…',
+                dividerBefore: true,
+                onSelect: () => setShowDiag(true),
+              },
+            ] satisfies ContextMenuEntry[]
+          }
+        />
       )}
 
       {showDiag && <DiagnosticsModal onClose={() => setShowDiag(false)} />}
