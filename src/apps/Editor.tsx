@@ -1,32 +1,29 @@
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ChevronDown,
-  ChevronRight,
   Columns2,
   Download,
   Eye,
   FilePlus2,
-  FileText,
-  Folder,
   FolderOpen,
   FolderPlus,
   Hash,
   History,
   PanelLeft,
-  Pencil,
   PenLine,
   Play,
   Plus,
   RotateCcw,
   Save,
   Search,
-  Trash2,
   WrapText,
   X,
 } from 'lucide-react';
-import { CodeMirrorEditor, detectLanguageLabel, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
+import { CodeMirrorEditor, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
+import { detectLanguageLabel } from '../components/codeLanguages';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { computeLineDiff } from './editor/diff';
+import { EditorTreeBranch } from './editor/EditorTreeBranch';
+import { MarkdownPreview } from './editor/MarkdownPreview';
 import { kernel } from '../kernel/kernel';
 import {
   basenameLocalPath,
@@ -163,113 +160,6 @@ function getRunCommand(filePath: string): string | null {
   return null;
 }
 
-function renderInline(text: string): ReactNode[] {
-  const nodes: ReactNode[] = [];
-  const regex = /(\*\*[^*]+\*\*|`[^`]+`|\*[^*]+\*)/g;
-  let last = 0;
-  let match: RegExpExecArray | null;
-  let key = 0;
-  while ((match = regex.exec(text)) !== null) {
-    if (match.index > last) nodes.push(text.slice(last, match.index));
-    const tok = match[0];
-    if (tok.startsWith('**')) nodes.push(<strong key={key++}>{tok.slice(2, -2)}</strong>);
-    else if (tok.startsWith('`')) nodes.push(<code key={key++}>{tok.slice(1, -1)}</code>);
-    else if (tok.startsWith('*')) nodes.push(<em key={key++}>{tok.slice(1, -1)}</em>);
-    last = regex.lastIndex;
-  }
-  if (last < text.length) nodes.push(text.slice(last));
-  return nodes;
-}
-
-function MarkdownPreview({ source }: { source: string }) {
-  const blocks = useMemo(() => {
-    const lines = source.replace(/\r\n/g, '\n').split('\n');
-    const out: ReactNode[] = [];
-    let i = 0;
-    let key = 0;
-
-    while (i < lines.length) {
-      const line = lines[i];
-      if (line.startsWith('```')) {
-        const codeLines: string[] = [];
-        i += 1;
-        while (i < lines.length && !lines[i].startsWith('```')) {
-          codeLines.push(lines[i]);
-          i += 1;
-        }
-        i += 1;
-        out.push(
-          <pre key={key++} className="md-code">
-            <code>{codeLines.join('\n')}</code>
-          </pre>,
-        );
-        continue;
-      }
-
-      if (/^#{1,4}\s/.test(line)) {
-        const level = line.match(/^#+/)?.[0].length ?? 1;
-        const text = line.slice(level + 1);
-        if (level === 1) out.push(<h1 key={key++}>{renderInline(text)}</h1>);
-        else if (level === 2) out.push(<h2 key={key++}>{renderInline(text)}</h2>);
-        else if (level === 3) out.push(<h3 key={key++}>{renderInline(text)}</h3>);
-        else out.push(<h4 key={key++}>{renderInline(text)}</h4>);
-        i += 1;
-        continue;
-      }
-
-      if (line.includes('|') && lines[i + 1]?.trim().startsWith('|')) {
-        const tableLines: string[] = [];
-        while (i < lines.length && lines[i].includes('|')) {
-          tableLines.push(lines[i]);
-          i += 1;
-        }
-        const parseRow = (r: string) =>
-          r.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
-        const headers = parseRow(tableLines[0] ?? '');
-        const rows = tableLines
-          .slice(2)
-          .filter((r) => !/^[\s|:-]+$/.test(r))
-          .map(parseRow);
-        out.push(
-          <table key={key++} className="md-table">
-            <thead>
-              <tr>{headers.map((h, idx) => <th key={idx}>{renderInline(h)}</th>)}</tr>
-            </thead>
-            <tbody>
-              {rows.map((r, rIdx) => (
-                <tr key={rIdx}>{r.map((c, cIdx) => <td key={cIdx}>{renderInline(c)}</td>)}</tr>
-              ))}
-            </tbody>
-          </table>,
-        );
-        continue;
-      }
-
-      if (/^[-*]\s/.test(line)) {
-        const items: string[] = [];
-        while (i < lines.length && /^[-*]\s/.test(lines[i])) {
-          items.push(lines[i].replace(/^[-*]\s/, ''));
-          i += 1;
-        }
-        out.push(<ul key={key++}>{items.map((it, idx) => <li key={idx}>{renderInline(it)}</li>)}</ul>);
-        continue;
-      }
-
-      if (line.trim() === '') {
-        i += 1;
-        continue;
-      }
-
-      out.push(<p key={key++}>{renderInline(line)}</p>);
-      i += 1;
-    }
-
-    return out;
-  }, [source]);
-
-  return <div className="md-preview">{blocks}</div>;
-}
-
 function makeTab(filePath: string | null): EditorTab {
   const local = isLocalPath(filePath);
   let content = '';
@@ -290,162 +180,6 @@ function makeTab(filePath: string | null): EditorTab {
     loadingLocal: local,
   };
 }
-
-interface TreeNodeProps {
-  dirPath: string;
-  depth: number;
-  expanded: Set<string>;
-  activePath: string | null;
-  selectedDir: string;
-  renamingPath: string | null;
-  renameDraft: string;
-  vfsVersion: number;
-  onToggleDir: (path: string) => void;
-  onOpenFile: (path: string) => void;
-  onStartRename: (path: string, currentName: string) => void;
-  onRenameDraftChange: (val: string) => void;
-  onCommitRename: () => void;
-  onCancelRename: () => void;
-  onTrashNode: (path: string) => void;
-}
-
-const EditorTreeBranch = memo(function EditorTreeBranch({
-  dirPath,
-  depth,
-  expanded,
-  activePath,
-  selectedDir,
-  renamingPath,
-  renameDraft,
-  vfsVersion,
-  onToggleDir,
-  onOpenFile,
-  onStartRename,
-  onRenameDraftChange,
-  onCommitRename,
-  onCancelRename,
-  onTrashNode,
-}: TreeNodeProps) {
-  const children = useMemo(() => {
-    void vfsVersion;
-    try {
-      return kernel.vfs
-        .readdir(dirPath)
-        .filter(
-          (n) =>
-            !n.path.startsWith('/home/user/.trash') &&
-            (n.type === 'directory' || !n.content?.startsWith('data:')),
-        );
-    } catch {
-      return [];
-    }
-  }, [dirPath, vfsVersion]);
-
-  return (
-    <>
-      {children.map((node) => {
-        const isDir = node.type === 'directory';
-        const isOpen = isDir && expanded.has(node.path);
-        const isActive = (!isDir && node.path === activePath) || (isDir && node.path === selectedDir);
-        const isRenaming = renamingPath === node.path;
-        return (
-          <div key={node.path}>
-            <div
-              className={`editor-tree__row ${isActive ? 'editor-tree__row--active' : ''}`}
-              style={{ paddingLeft: `${8 + depth * 12}px` }}
-            >
-              {isRenaming ? (
-                <input
-                  type="text"
-                  className="editor-tree__rename-input"
-                  value={renameDraft}
-                  autoFocus
-                  onChange={(e) => onRenameDraftChange(e.target.value)}
-                  onBlur={onCommitRename}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') onCommitRename();
-                    if (e.key === 'Escape') onCancelRename();
-                  }}
-                />
-              ) : (
-                <>
-                  <button
-                    type="button"
-                    className={`editor-tree__item ${!isDir && node.path === activePath ? 'editor-tree__item--active' : ''}`}
-                    onClick={() => (isDir ? onToggleDir(node.path) : onOpenFile(node.path))}
-                    title={node.path}
-                  >
-                    {isDir ? (
-                      <>
-                        {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                        {isOpen ? (
-                          <FolderOpen size={13} className="editor-tree__dir-icon" />
-                        ) : (
-                          <Folder size={13} className="editor-tree__dir-icon" />
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <span className="editor-tree__spacer" />
-                        <FileText size={13} className="editor-tree__file-icon" />
-                      </>
-                    )}
-                    <span className="editor-tree__label">{node.name}</span>
-                  </button>
-                  <span className="editor-tree__actions">
-                    <button
-                      type="button"
-                      className="editor-tree__act"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onStartRename(node.path, node.name);
-                      }}
-                      title="Rename"
-                      aria-label={`Rename ${node.name}`}
-                    >
-                      <Pencil size={11} />
-                    </button>
-                    <button
-                      type="button"
-                      className="editor-tree__act editor-tree__act--danger"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onTrashNode(node.path);
-                      }}
-                      title="Move to Recycle Bin"
-                      aria-label={`Trash ${node.name}`}
-                    >
-                      <Trash2 size={11} />
-                    </button>
-                  </span>
-                </>
-              )}
-            </div>
-            {isDir && isOpen && (
-              <EditorTreeBranch
-                dirPath={node.path}
-                depth={depth + 1}
-                expanded={expanded}
-                activePath={activePath}
-                selectedDir={selectedDir}
-                renamingPath={renamingPath}
-                renameDraft={renameDraft}
-                vfsVersion={vfsVersion}
-                onToggleDir={onToggleDir}
-                onOpenFile={onOpenFile}
-                onStartRename={onStartRename}
-                onRenameDraftChange={onRenameDraftChange}
-                onCommitRename={onCommitRename}
-                onCancelRename={onCancelRename}
-                onTrashNode={onTrashNode}
-              />
-            )}
-          </div>
-        );
-      })}
-    </>
-  );
-});
 
 export function Editor({ win, vfsVersion }: EditorProps) {
   const initState = useMemo(() => loadInitialEditorTabs(win.launchArgs?.filePath ?? null), []); // eslint-disable-line react-hooks/exhaustive-deps
