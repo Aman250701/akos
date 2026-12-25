@@ -73,9 +73,12 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
     const buffered = kernel.linux.getBufferedBytes();
     if (buffered.length > 0) {
       term.write(buffered);
-    } else {
-      const label = 'Alpine Linux 3.25 (virt)';
-      term.writeln(`\x1b[36m[AKOS]\x1b[0m Booting ${label} via v86 x86-to-WASM…`);
+    } else if (!vm.shellReady) {
+      const label =
+        vm.bootMode === 'snapshot'
+          ? 'Restoring Alpine Linux 3.25…'
+          : 'Booting Alpine Linux 3.25 (virt) via v86 x86-to-WASM…';
+      term.writeln(`\x1b[36m[AKOS]\x1b[0m ${label}`);
     }
 
     const unsubSerial = kernel.linux.onSerialData((chunk) => {

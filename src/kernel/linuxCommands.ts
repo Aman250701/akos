@@ -4,6 +4,14 @@ export const HOME_SUBDIRS = ['Desktop', 'Documents', 'Downloads', 'Pictures'] as
 
 export const APK_OK_MARKER = 'AKOS_APK_OK';
 export const APK_ERR_MARKER = 'AKOS_APK_ERR';
+export const SHELL_READY_MARKER = 'AKOS_SHELL_READY';
+
+const SHELL_READY_ECHO = 'printf "AKOS_SHELL""_READY\\n"';
+
+// Outer subshell detaches the inner background job from ash job control (no "[1]+ Done"),
+// and reports the leased IPv4 via an OSC 9 escape that LinuxVmManager consumes silently.
+const SILENT_DHCP_JOB =
+  "( (ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && _ip=$(ip -4 addr show eth0 2>/dev/null | awk '/inet /{split($2,a,\"/\");print a[1];exit}') && [ -n \"$_ip\" ] && printf '\\033]9;AKOS_IP:%s\\007' \"$_ip\") & )";
 
 /** Commands that exist in Alpine Linux rather than the lightweight akos-sh shell. */
 export const LINUX_TOOL_COMMANDS = new Set([
@@ -84,13 +92,12 @@ export function buildLinuxInitCommand(
   cmds.push(
     `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
   );
-  cmds.push(`cd /mnt${HOME_ROOT} && ls`);
+  cmds.push(`cd /mnt${HOME_ROOT}`);
 
   if (hasRelay) {
-    cmds.push(
-      '(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet) &',
-    );
+    cmds.push(SILENT_DHCP_JOB);
   }
+  cmds.push(SHELL_READY_ECHO);
 
   return cmds.join('; ');
 }
@@ -118,13 +125,12 @@ export function buildWakeupCommand(hasRelay: boolean): string {
   const cmds: string[] = [
     'grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt',
     `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
-    `cd /mnt${HOME_ROOT} && ls`,
+    `cd /mnt${HOME_ROOT}`,
   ];
   if (hasRelay) {
-    cmds.push(
-      '(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet) &',
-    );
+    cmds.push(SILENT_DHCP_JOB);
   }
+  cmds.push(SHELL_READY_ECHO);
   return cmds.join('; ');
 }
 

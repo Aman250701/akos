@@ -7,6 +7,7 @@ import {
   APK_OK_MARKER,
   HOME_ROOT,
   HOME_SUBDIRS,
+  SHELL_READY_MARKER,
   buildBringUpNetworkCommand,
   buildDisableNetworkCommand,
   buildEnableNetworkCommand,
@@ -288,6 +289,10 @@ export class LinuxVmManager {
   private vfsUnsub: (() => void) | null = null;
   private autoLoginSent = false;
   private homeLinkSent = false;
+  private awaitingCleanPrompt = false;
+  private cleanPromptTimer: number | null = null;
+  private inOscEscape = false;
+  private oscBuffer = '';
   private serialTail = '';
   private reconciling = false;
   private pendingCommands: string[] = [];
@@ -360,6 +365,13 @@ export class LinuxVmManager {
     this.ringHead = 0;
     this.ringLen = 0;
     this.serialBatch.length = 0;
+    this.awaitingCleanPrompt = false;
+    this.inOscEscape = false;
+    this.oscBuffer = '';
+    if (this.cleanPromptTimer !== null) {
+      window.clearTimeout(this.cleanPromptTimer);
+      this.cleanPromptTimer = null;
+    }
     if (this.serialFlushRaf !== null && typeof cancelAnimationFrame !== 'undefined') {
       cancelAnimationFrame(this.serialFlushRaf);
       this.serialFlushRaf = null;
@@ -368,6 +380,31 @@ export class LinuxVmManager {
       window.clearTimeout(this.serialFlushTimer);
       this.serialFlushTimer = null;
     }
+  }
+
+  private beginSilentSetup(): void {
+    this.awaitingCleanPrompt = true;
+    if (this.cleanPromptTimer !== null) {
+      window.clearTimeout(this.cleanPromptTimer);
+    }
+    this.cleanPromptTimer = window.setTimeout(() => {
+      this.cleanPromptTimer = null;
+      if (this.awaitingCleanPrompt) {
+        this.awaitingCleanPrompt = false;
+        this.emitClearTerminal();
+      }
+    }, 4000);
+  }
+
+  private emitClearTerminal(): void {
+    const clearBytes = new TextEncoder().encode('\x1b[2J\x1b[H');
+    for (const cb of this.serialListeners) cb(clearBytes);
+  }
+
+  private pushVisibleByte(byte: number): void {
+    this.ringBuf[this.ringHead] = byte & 0xff;
+    this.ringHead = (this.ringHead + 1) % MAX_SCROLLBACK_BYTES;
+    if (this.ringLen < MAX_SCROLLBACK_BYTES) this.ringLen += 1;
   }
 
   setRelayUrl(relayUrl: string): void {
@@ -487,11 +524,6 @@ export class LinuxVmManager {
   }
 
   private appendByte(byte: number): void {
-    // Fixed-size Uint8Array ring buffer (zero boxed JS doubles, zero O(n) splice)
-    this.ringBuf[this.ringHead] = byte & 0xff;
-    this.ringHead = (this.ringHead + 1) % MAX_SCROLLBACK_BYTES;
-    if (this.ringLen < MAX_SCROLLBACK_BYTES) this.ringLen += 1;
-
     this.serialBatch.push(byte & 0xff);
     if (this.serialFlushRaf === null && this.serialFlushTimer === null) {
       if (typeof requestAnimationFrame !== 'undefined') {
@@ -512,20 +544,83 @@ export class LinuxVmManager {
     if (this.serialBatch.length === 0) return;
     const chunk = Uint8Array.from(this.serialBatch);
     this.serialBatch.length = 0;
-    for (const cb of this.serialListeners) cb(chunk);
 
-    if (this.state.status !== 'running') return;
-
-    // Decode chunk once per batch instead of stripping ANSI on every individual byte
+    // Decode chunk once per batch for serial parsers (eth0 IP, apk markers, shell-ready marker)
     let decoded = '';
     for (let i = 0; i < chunk.length; i++) {
       decoded += String.fromCharCode(chunk[i]);
     }
-    this.serialTail = (this.serialTail + decoded).slice(-400);
+    this.serialTail = (this.serialTail + decoded).slice(-600);
     const clean = stripAnsi(this.serialTail);
 
-    // Track eth0 IPv4 lease and apk index state live from serial output
-    const ipMatch = /inet\s+(\d{1,3}(?:\.\d{1,3}){3})\//.exec(clean);
+    // Strip hidden AKOS_IP OSC 9 sequences before displaying in xterm.js
+    const visible: number[] = [];
+    for (let i = 0; i < chunk.length; i++) {
+      const b = chunk[i];
+      if (this.inOscEscape) {
+        if (b === 0x07) {
+          this.inOscEscape = false;
+          if (!this.oscBuffer.startsWith('AKOS_IP:')) {
+            visible.push(0x1b, 0x5d);
+            for (let k = 0; k < this.oscBuffer.length; k++) visible.push(this.oscBuffer.charCodeAt(k));
+            visible.push(0x07);
+          }
+          this.oscBuffer = '';
+        } else if (this.oscBuffer.length < 64) {
+          this.oscBuffer += String.fromCharCode(b);
+        } else {
+          this.inOscEscape = false;
+          visible.push(0x1b, 0x5d);
+          for (let k = 0; k < this.oscBuffer.length; k++) visible.push(this.oscBuffer.charCodeAt(k));
+          visible.push(b);
+          this.oscBuffer = '';
+        }
+        continue;
+      }
+      if (b === 0x1b && chunk[i + 1] === 0x5d && i + 3 < chunk.length && chunk[i + 2] === 0x39 && chunk[i + 3] === 0x3b) {
+        this.inOscEscape = true;
+        this.oscBuffer = '';
+        i += 3;
+        continue;
+      }
+      visible.push(b);
+    }
+
+    if (!this.awaitingCleanPrompt && visible.length > 0) {
+      const outChunk = Uint8Array.from(visible);
+      for (let i = 0; i < outChunk.length; i++) this.pushVisibleByte(outChunk[i]);
+      for (const cb of this.serialListeners) cb(outChunk);
+    }
+
+    if (this.state.status !== 'running') return;
+
+    // Clear hidden wakeup output once the shell finishes mounting / linking / cd
+    const readyRe = new RegExp(`(?:^|\\r?\\n)${SHELL_READY_MARKER}(?:\\r?\\n|$)`);
+    if (this.awaitingCleanPrompt && readyRe.test(clean)) {
+      this.awaitingCleanPrompt = false;
+      if (this.cleanPromptTimer !== null) {
+        window.clearTimeout(this.cleanPromptTimer);
+        this.cleanPromptTimer = null;
+      }
+      this.ringHead = 0;
+      this.ringLen = 0;
+      this.emitClearTerminal();
+      const idx = this.serialTail.indexOf(SHELL_READY_MARKER);
+      if (idx >= 0) {
+        const after = this.serialTail
+          .slice(idx + SHELL_READY_MARKER.length)
+          .replace(/^\r?\n/, '');
+        if (after.length > 0) {
+          const afterBytes = new TextEncoder().encode(after);
+          for (let i = 0; i < afterBytes.length; i++) this.pushVisibleByte(afterBytes[i]);
+          for (const cb of this.serialListeners) cb(afterBytes);
+        }
+      }
+    }
+
+    // Track eth0 IPv4 lease (both silent OSC 9 marker and plain `inet .../` output)
+    const oscIpMatch = /AKOS_IP:(\d{1,3}(?:\.\d{1,3}){3})/.exec(this.serialTail);
+    const ipMatch = oscIpMatch ?? /inet\s+(\d{1,3}(?:\.\d{1,3}){3})\//.exec(clean);
     if (
       this.state.networkEnabled &&
       ipMatch &&
@@ -564,6 +659,7 @@ export class LinuxVmManager {
           this.setState({ networkState: 'connecting' });
         }
         const initCmd = buildLinuxInitCommand(hasRelay, ALPINE_VERSION);
+        this.beginSilentSetup();
         this.emulator.serial0_send(`${initCmd}\n`);
         this.setState({ shellReady: true });
         if (this.pendingCommands.length > 0) {
@@ -817,6 +913,7 @@ export class LinuxVmManager {
           if (hasRelay) this.setState({ networkState: 'connecting' });
           window.setTimeout(() => {
             if (!this.emulator || this.emulator !== emulator || this.state.status !== 'running') return;
+            this.beginSilentSetup();
             this.emulator.serial0_send(`${buildWakeupCommand(hasRelay)}\n`);
             this.setState({ shellReady: true });
             if (this.pendingCommands.length > 0) {

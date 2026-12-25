@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   APK_ERR_MARKER,
   APK_OK_MARKER,
+  SHELL_READY_MARKER,
   buildBringUpNetworkCommand,
   buildDisableNetworkCommand,
   buildEnableNetworkCommand,
@@ -26,14 +27,18 @@ describe('linuxCommands', () => {
     expect(cmd).toContain('mount -t 9p');
     expect(cmd).toContain('ln -s "/mnt/home/user/$d"');
     expect(cmd).not.toContain('apk update');
-    expect(cmd.endsWith('&')).toBe(true);
+    expect(cmd).not.toContain(SHELL_READY_MARKER);
+    expect(cmd).toContain('"AKOS_SHELL""_READY\\n"');
+    expect(cmd).toContain('AKOS_IP:');
+    expect(cmd).toContain(') & )');
   });
 
   it('omits background DHCP job when offline', () => {
     const cmd = buildLinuxInitCommand(false);
     expect(cmd).not.toContain('&;');
-    expect(cmd.endsWith('&')).toBe(false);
-    expect(cmd).toContain('cd /mnt/home/user && ls');
+    expect(cmd).not.toContain('AKOS_IP:');
+    expect(cmd).toContain('cd /mnt/home/user');
+    expect(cmd).toContain('"AKOS_SHELL""_READY\\n"');
   });
 
   it('builds valid network bring-up, enable, and disable commands without raw marker echoes', () => {
@@ -81,11 +86,15 @@ describe('linuxCommands', () => {
     const online = buildWakeupCommand(true);
     expect(online).not.toContain('&;');
     expect(online).not.toContain('modprobe');
+    expect(online).not.toContain(SHELL_READY_MARKER);
     expect(online).toContain('mount -t 9p');
-    expect(online.endsWith('&')).toBe(true);
+    expect(online).toContain('"AKOS_SHELL""_READY\\n"');
+    expect(online).toContain('AKOS_IP:');
+    expect(online).toContain(') & )');
 
     const offline = buildWakeupCommand(false);
     expect(offline).not.toContain('&;');
-    expect(offline.endsWith('&')).toBe(false);
+    expect(offline).not.toContain('AKOS_IP:');
+    expect(offline).toContain('"AKOS_SHELL""_READY\\n"');
   });
 });
