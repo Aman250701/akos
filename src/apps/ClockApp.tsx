@@ -187,6 +187,14 @@ export function ClockApp() {
               ))}
             </div>
             <div className="clock-app__big mono">{formatDuration(pomoLeft)}</div>
+            <div className="meter clock-app__meter" aria-hidden="true">
+              <div
+                className="meter__fill"
+                style={{
+                  width: `${Math.round(((POMO_SECONDS[pomoPhase] - pomoLeft) / POMO_SECONDS[pomoPhase]) * 100)}%`,
+                }}
+              />
+            </div>
             <div className="muted small">Completed focus rounds: {rounds}</div>
             <div className="clock-app__controls">
               <button
@@ -239,7 +247,39 @@ export function ClockApp() {
                 />
               </label>
             </div>
+            <div className="clock-app__presets" role="group" aria-label="Quick timer presets">
+              {[1, 3, 5, 10, 15, 30].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  className={`tool-btn mono small ${timerMin === m && timerSec === 0 ? 'tool-btn--active' : ''}`}
+                  disabled={timerRunning}
+                  onClick={() => {
+                    setTimerMin(m);
+                    setTimerSec(0);
+                    setTimerLeft(m * 60);
+                  }}
+                >
+                  {m}m
+                </button>
+              ))}
+            </div>
             <div className="clock-app__big mono">{formatDuration(timerLeft)}</div>
+            <div className="meter clock-app__meter" aria-hidden="true">
+              <div
+                className="meter__fill"
+                style={{
+                  width: `${
+                    timerMin * 60 + timerSec > 0
+                      ? Math.round(
+                          ((timerMin * 60 + timerSec - timerLeft) / (timerMin * 60 + timerSec)) *
+                            100,
+                        )
+                      : 0
+                  }%`,
+                }}
+              />
+            </div>
             <div className="clock-app__controls">
               <button
                 type="button"

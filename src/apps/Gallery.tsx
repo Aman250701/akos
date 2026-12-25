@@ -12,6 +12,7 @@ import {
   PictureInPicture2,
   Play,
   Repeat,
+  RotateCw,
   Shuffle,
   Trash2,
   Upload,
@@ -70,6 +71,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
   const [filter, setFilter] = useState<FilterKind>('all');
   const [activePath, setActivePath] = useState<string | null>(win.launchArgs?.filePath ?? null);
   const [zoom, setZoom] = useState(1);
+  const [rotation, setRotation] = useState(0);
   const [slideshow, setSlideshow] = useState(false);
   const [shuffle, setShuffle] = useState(false);
   const [repeatAll, setRepeatAll] = useState(true);
@@ -86,6 +88,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
 
   useEffect(() => {
     setMediaError(null);
+    setRotation(0);
   }, [activePath]);
 
   const items = useMemo<VfsNode[]>(() => {
@@ -267,6 +270,15 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
             <button type="button" className="icon-btn" onClick={() => setZoom((z) => Math.min(3, z + 0.25))} title="Zoom in" aria-label="Zoom in">
               <ZoomIn size={14} />
             </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setRotation((r) => (r + 90) % 360)}
+              title="Rotate 90° clockwise"
+              aria-label="Rotate 90 degrees"
+            >
+              <RotateCw size={14} />
+            </button>
             {!activeIsLocal && (
               <>
                 <button
@@ -372,7 +384,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
                       src={activeMediaSrc}
                       alt={displayName}
                       className="gallery__image"
-                      style={{ transform: `scale(${zoom})` }}
+                      style={{ transform: `scale(${zoom}) rotate(${rotation}deg)` }}
                       onError={() => setMediaError('Unsupported or corrupted image data')}
                     />
                   ) : (

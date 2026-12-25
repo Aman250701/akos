@@ -591,6 +591,19 @@
   font-family: var(--font-mono);
 }
 
+.clock-app__presets {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.clock-app__meter {
+  width: min(240px, 85%);
+  height: 5px;
+}
+
 .clock-app__laps {
   width: min(260px, 100%);
   max-height: 140px;
