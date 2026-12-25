@@ -330,8 +330,15 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
       setStickyNotes([]);
       setFocusStickyId(null);
     };
+    const onNewSticky = () => {
+      spawnStickyNote(Math.max(120, Math.round(window.innerWidth / 2 - 114)), 140, 'yellow');
+    };
     window.addEventListener(STICKY_RESET_EVENT, onReset);
-    return () => window.removeEventListener(STICKY_RESET_EVENT, onReset);
+    window.addEventListener('akos:new-sticky-note', onNewSticky);
+    return () => {
+      window.removeEventListener(STICKY_RESET_EVENT, onReset);
+      window.removeEventListener('akos:new-sticky-note', onNewSticky);
+    };
   }, []);
 
   const updateStickyNotes = (next: StickyNote[]) => {

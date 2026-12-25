@@ -16,6 +16,7 @@ export type AppCategory = 'system' | 'productivity' | 'utilities' | 'creative';
 
 export interface AppLaunchArgs {
   filePath?: string;
+  url?: string;
   cwd?: string;
   section?: string;
   tab?: 'shell' | 'linux';

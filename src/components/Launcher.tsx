@@ -1,24 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppWindow,
+  Bookmark,
+  Calculator,
   CornerDownLeft,
   Cpu,
   FilePlus2,
   FolderPlus,
   Layers,
   Maximize2,
+  MonitorDown,
+  Palette,
   RotateCcw,
   Search,
   Settings,
   Sparkles,
   Star,
+  StickyNote,
   SunMoon,
   Terminal,
   Trash2,
   Wifi,
 } from 'lucide-react';
+import { loadBookmarks } from '../apps/browser/browserStore';
 import { APP_MANIFESTS } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
-import type { AppCategory, AppId, VfsNode } from '../kernel/types';
+import { evaluateQuickMath } from '../kernel/quickMath';
+import { STICKY_COLORS, loadStickyNotes, type StickyColorId } from '../kernel/stickyNotes';
+import { THEME_PACKS } from '../kernel/theme';
+import type { AppCategory, AppId, VfsNode, WindowState } from '../kernel/types';
 import { TRASH_DIR, joinPath } from '../kernel/vfs';
 import { clearCachedSnapshot } from '../kernel/vmSnapshot';
 import { AppIcon, FileTypeIcon } from './AppIcon';
@@ -42,7 +52,11 @@ const CATEGORY_TABS: CategoryFilter[] = [
 ];
 
 type SearchResult =
+  | { kind: 'math'; id: string; expr: string; title: string; subtitle: string }
+  | { kind: 'window'; id: string; win: WindowState; title: string; subtitle: string }
   | { kind: 'app'; id: string; appId: AppId; title: string; subtitle: string }
+  | { kind: 'bookmark'; id: string; target: string; title: string; subtitle: string }
+  | { kind: 'sticky'; id: string; color: StickyColorId; title: string; subtitle: string }
   | { kind: 'file'; id: string; node: VfsNode; title: string; subtitle: string; badge?: string }
   | { kind: 'action'; id: string; title: string; subtitle: string; run: () => void };
 
@@ -53,7 +67,10 @@ function findContentSnippet(content: string, qLower: string): { lineNo: number; 
     if (idx !== -1) {
       const start = Math.max(0, idx - 24);
       const raw = lines[i].trim();
-      const snippet = raw.length > 72 ? `${start > 0 ? '…' : ''}${lines[i].slice(start, start + 72).trim()}…` : raw;
+      const snippet =
+        raw.length > 72
+          ? `${start > 0 ? '…' : ''}${lines[i].slice(start, start + 72).trim()}…`
+          : raw;
       return { lineNo: i + 1, snippet };
     }
   }
@@ -84,6 +101,24 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
     const isCommandMode = trimmed.startsWith('>');
     const q = (isCommandMode ? trimmed.slice(1).trim() : trimmed).toLowerCase();
 
+    const themeActions: SearchResult[] = THEME_PACKS.map((pack) => ({
+      kind: 'action',
+      id: `act-theme-${pack.id}`,
+      title: `Theme: ${pack.label}`,
+      subtitle: pack.subtitle,
+      run: () => {
+        void kernel.updateSettings({
+          theme: pack.theme,
+          accent: pack.accent,
+          wallpaper: pack.wallpaper,
+        });
+        window.dispatchEvent(
+          new CustomEvent('akos:terminal-scheme', { detail: pack.terminalScheme }),
+        );
+        kernel.notify('Theme applied', `${pack.label} activated across desktop & Terminal.`, 'success');
+      },
+    }));
+
     const allActions: SearchResult[] = [
       {
         kind: 'action',
@@ -93,6 +128,22 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
         run: () => {
           const cur = kernel.getSnapshot().settings.theme;
           void kernel.updateSettings({ theme: cur === 'dark' ? 'light' : 'dark' });
+        },
+      },
+      {
+        kind: 'action',
+        id: 'act-show-desktop',
+        title: 'Show Desktop',
+        subtitle: 'Minimize or restore all windows on this workspace',
+        run: () => kernel.toggleShowDesktop(),
+      },
+      {
+        kind: 'action',
+        id: 'act-sticky',
+        title: 'New Sticky Note on Desktop',
+        subtitle: 'Drop a movable, colorable sticky note onto the desktop',
+        run: () => {
+          window.dispatchEvent(new CustomEvent('akos:new-sticky-note'));
         },
       },
       {
@@ -124,8 +175,8 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
       {
         kind: 'action',
         id: 'act-note',
-        title: 'New Note on Desktop',
-        subtitle: 'Create a Markdown note and open it in Editor',
+        title: 'New Markdown Note',
+        subtitle: 'Create a .md file on Desktop and open in Editor',
         run: () => {
           const name = `Note-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.md`;
           const path = joinPath('/home/user/Desktop', name);
@@ -287,6 +338,7 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
         subtitle: 'Re-run kernel startup log splash',
         run: () => kernel.replayBoot(),
       },
+      ...themeActions,
     ];
 
     const filteredActions = allActions.filter(
@@ -297,6 +349,38 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
       return filteredActions;
     }
 
+    // Inline live math evaluation (Spotlight calculator)
+    const mathHits: SearchResult[] = [];
+    const mathVal = evaluateQuickMath(trimmed);
+    if (mathVal !== null) {
+      mathHits.push({
+        kind: 'math',
+        id: 'math-result',
+        expr: trimmed.startsWith('=') ? trimmed.slice(1).trim() : trimmed,
+        title: `= ${mathVal}`,
+        subtitle: 'Press Enter to copy result to clipboard',
+      });
+    }
+
+    // Open windows (instant switcher across workspaces)
+    const windowHits: SearchResult[] = [];
+    if (q) {
+      for (const win of kernel.getSnapshot().windows) {
+        if (
+          win.title.toLowerCase().includes(q) ||
+          win.appId.toLowerCase().includes(q)
+        ) {
+          windowHits.push({
+            kind: 'window',
+            id: `win-${win.id}`,
+            win,
+            title: win.title,
+            subtitle: `Workspace ${win.workspace + 1}${win.state === 'minimized' ? ' · minimized' : ' · open'}`,
+          });
+        }
+      }
+    }
+
     const filteredApps = APP_MANIFESTS.filter((m) => {
       const matchesQuery =
         !q ||
@@ -305,7 +389,7 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
         m.description.toLowerCase().includes(q) ||
         m.category.toLowerCase().includes(q);
       if (!matchesQuery) return false;
-      if (q) return true; // Global search overrides category filter
+      if (q) return true;
       if (category === 'all') return true;
       if (category === 'favorites') return favSet.has(m.id);
       if (category === 'recent') return recentIds.includes(m.id);
@@ -326,6 +410,43 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
       subtitle: m.description,
     }));
 
+    // Browser bookmarks search
+    const bookmarkHits: SearchResult[] = [];
+    if (q) {
+      for (const b of loadBookmarks()) {
+        if (
+          b.label.toLowerCase().includes(q) ||
+          b.target.toLowerCase().includes(q)
+        ) {
+          bookmarkHits.push({
+            kind: 'bookmark',
+            id: `bm-${b.target}`,
+            target: b.target,
+            title: b.label,
+            subtitle: b.target,
+          });
+        }
+      }
+    }
+
+    // Desktop sticky notes search
+    const stickyHits: SearchResult[] = [];
+    if (q) {
+      for (const note of loadStickyNotes()) {
+        const text = note.text.trim();
+        if (!text && !'sticky note'.includes(q)) continue;
+        if (text.toLowerCase().includes(q) || 'sticky note'.includes(q)) {
+          stickyHits.push({
+            kind: 'sticky',
+            id: `sticky-${note.id}`,
+            color: note.color,
+            title: text.split('\n')[0]?.slice(0, 48) || 'Empty sticky note',
+            subtitle: 'Desktop Sticky Note — click to show Desktop',
+          });
+        }
+      }
+    }
+
     const files: SearchResult[] = [];
     if (q) {
       const seenPaths = new Set<string>();
@@ -341,7 +462,6 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
           badge: 'File',
         });
       }
-      // Full-text content search across non-binary files in /home/user
       if (q.length >= 2) {
         const homeNodes = kernel.vfs.walk('/home/user');
         for (const node of homeNodes) {
@@ -366,12 +486,16 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
     }
 
     return [
+      ...mathHits,
+      ...windowHits.slice(0, 4),
       ...apps,
+      ...bookmarkHits.slice(0, 4),
+      ...stickyHits.slice(0, 4),
       ...files,
       ...(q ? filteredActions : category === 'all' ? filteredActions.slice(0, 4) : []),
     ];
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [query, category, vfsVersion, favSet, recentIds]);
+  }, [query, category, vfsVersion, favSet, recentIds, open]);
 
   useEffect(() => {
     setSelectedIndex(0);
@@ -387,7 +511,22 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
   const execute = (item: SearchResult | undefined) => {
     if (!item) return;
     onClose();
-    if (item.kind === 'app') {
+    if (item.kind === 'math') {
+      const value = item.title.replace(/^=\s*/, '');
+      void navigator.clipboard?.writeText(value).catch(() => {});
+      kernel.notify('Copied result', `${item.expr} = ${value}`, 'success');
+    } else if (item.kind === 'window') {
+      kernel.focusWindow(item.win.id);
+    } else if (item.kind === 'bookmark') {
+      kernel.openApp('browser', { url: item.target });
+    } else if (item.kind === 'sticky') {
+      const visible = kernel
+        .getSnapshot()
+        .windows.filter(
+          (w) => w.workspace === kernel.getSnapshot().activeWorkspace && w.state !== 'minimized',
+        );
+      if (visible.length > 0) kernel.toggleShowDesktop();
+    } else if (item.kind === 'app') {
       kernel.openApp(item.appId);
     } else if (item.kind === 'file') {
       kernel.openPath(item.node.path);
@@ -398,6 +537,9 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
 
   const renderActionIcon = (id: string) => {
     if (id === 'act-theme') return <SunMoon size={16} />;
+    if (id.startsWith('act-theme-')) return <Palette size={16} />;
+    if (id === 'act-show-desktop') return <MonitorDown size={16} />;
+    if (id === 'act-sticky') return <StickyNote size={16} />;
     if (id === 'act-net') return <Wifi size={16} />;
     if (id === 'act-alpine') return <Cpu size={16} />;
     if (id === 'act-term') return <Terminal size={16} />;
@@ -444,7 +586,7 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search apps, files, file contents, or type > for commands…"
+            placeholder="Search apps, windows, files, bookmarks, notes, math, or > commands…"
             autoComplete="off"
             spellCheck={false}
           />
@@ -475,17 +617,21 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
                 ? 'No favorite apps yet. Click the star next to any app to pin it here.'
                 : !query.trim() && category === 'recent'
                   ? 'No recently launched apps yet.'
-                  : `No matching apps, files, or commands for “${query}”.`}
+                  : `No matching results for “${query}”.`}
             </div>
           ) : (
             results.map((item, idx) => {
               const isSelected = idx === selectedIndex;
               const isFav = item.kind === 'app' && favSet.has(item.appId);
+              const stickySwatch =
+                item.kind === 'sticky'
+                  ? STICKY_COLORS.find((c) => c.id === item.color)?.swatch ?? '#fef08a'
+                  : undefined;
               return (
                 <div
                   key={item.id}
                   data-idx={idx}
-                  className={`launcher__row ${isSelected ? 'launcher__row--selected' : ''}`}
+                  className={`launcher__row ${isSelected ? 'launcher__row--selected' : ''} ${item.kind === 'math' ? 'launcher__row--math' : ''}`}
                   onMouseEnter={() => setSelectedIndex(idx)}
                 >
                   <button
@@ -496,6 +642,29 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
                     onClick={() => execute(item)}
                   >
                     <span className="launcher__item-icon">
+                      {item.kind === 'math' && (
+                        <span className="launcher__action-tile launcher__math-tile">
+                          <Calculator size={16} />
+                        </span>
+                      )}
+                      {item.kind === 'window' && (
+                        <span className="launcher__action-tile">
+                          <AppWindow size={16} />
+                        </span>
+                      )}
+                      {item.kind === 'bookmark' && (
+                        <span className="launcher__action-tile">
+                          <Bookmark size={16} />
+                        </span>
+                      )}
+                      {item.kind === 'sticky' && (
+                        <span
+                          className="launcher__sticky-tile"
+                          style={{ background: stickySwatch }}
+                        >
+                          <StickyNote size={15} />
+                        </span>
+                      )}
                       {item.kind === 'app' && <AppIcon appId={item.appId} size="sm" />}
                       {item.kind === 'file' && <FileTypeIcon node={item.node} size={18} />}
                       {item.kind === 'action' && (
@@ -503,11 +672,27 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
                       )}
                     </span>
                     <span className="launcher__item-text">
-                      <span className="launcher__item-title">{item.title}</span>
+                      <span
+                        className={`launcher__item-title ${item.kind === 'math' ? 'launcher__math-val' : ''}`}
+                      >
+                        {item.title}
+                      </span>
                       <span className="launcher__item-sub">{item.subtitle}</span>
                     </span>
                     <span className="launcher__item-meta">
-                      {item.kind === 'app' ? 'App' : item.kind === 'file' ? item.badge ?? 'File' : 'Command'}
+                      {item.kind === 'math'
+                        ? 'Copy'
+                        : item.kind === 'window'
+                          ? 'Window'
+                          : item.kind === 'bookmark'
+                            ? 'Bookmark'
+                            : item.kind === 'sticky'
+                              ? 'Note'
+                              : item.kind === 'app'
+                                ? 'App'
+                                : item.kind === 'file'
+                                  ? item.badge ?? 'File'
+                                  : 'Command'}
                       {isSelected && <CornerDownLeft size={12} />}
                     </span>
                   </button>
@@ -534,8 +719,9 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
 
         <div className="launcher__footer">
           <span>↑↓ Navigate</span>
-          <span>↵ Run</span>
+          <span>↵ Run / Copy</span>
           <span>&gt; Commands</span>
+          <span>2^10 Math</span>
           <span>Esc Close</span>
         </div>
       </div>

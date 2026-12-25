@@ -1139,6 +1139,28 @@
   color: var(--accent);
 }
 
+.launcher__math-tile {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}
+
+.launcher__math-val {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  color: var(--accent);
+}
+
+.launcher__sticky-tile {
+  width: 30px;
+  height: 30px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #1e293b;
+  border: 1px solid rgba(15, 23, 42, 0.16);
+}
+
 .launcher__item-text {
   flex: 1;
   min-width: 0;

@@ -70,9 +70,11 @@ export function WebViewer({ win, vfsVersion }: WebViewerProps) {
   const addressRef = useRef<HTMLInputElement>(null);
   const tabSeqRef = useRef(1);
 
-  const initialTarget = win.launchArgs?.filePath
-    ? `vfs://${win.launchArgs.filePath}`
-    : NEWTAB_URL;
+  const initialTarget = win.launchArgs?.url
+    ? win.launchArgs.url
+    : win.launchArgs?.filePath
+      ? `vfs://${win.launchArgs.filePath}`
+      : NEWTAB_URL;
 
   const [tabs, setTabs] = useState<BrowserTab[]>(() => [makeTab('tab-1', initialTarget)]);
   const [activeTabId, setActiveTabId] = useState('tab-1');
