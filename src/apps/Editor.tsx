@@ -24,12 +24,9 @@ import {
   WrapText,
   X,
 } from 'lucide-react';
-import {
-  CodeMirrorEditor,
-  detectLanguageLabel,
-  type CodeMirrorHandle,
-} from '../components/CodeMirrorEditor';
+import { CodeMirrorEditor, detectLanguageLabel, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { computeLineDiff } from './editor/diff';
 import { kernel } from '../kernel/kernel';
 import {
   basenameLocalPath,
@@ -489,6 +486,10 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   const [renameDraft, setRenameDraft] = useState('');
   const [showHistory, setShowHistory] = useState(false);
   const [revisions, setRevisions] = useState<FileRevision[]>([]);
+  const [diffRevId, setDiffRevId] = useState<string | null>(null);
+  const [showQuickOpen, setShowQuickOpen] = useState(false);
+  const [quickQuery, setQuickQuery] = useState('');
+  const [quickIdx, setQuickIdx] = useState(0);
   const [autosave, setAutosave] = useState<boolean>(() => {
     try {
       const saved = window.localStorage.getItem(AUTOSAVE_KEY);
@@ -766,17 +767,33 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   };
 
   const textFiles = useMemo(() => {
-    if (!showOpen) return [];
+    if (!showOpen && !showQuickOpen) return [];
     return kernel.vfs
       .walk('/home/user')
       .filter(
         (n) =>
           n.type === 'file' &&
           !n.path.startsWith('/home/user/.trash') &&
+          !n.hasBlob &&
           !n.content?.startsWith('data:'),
       );
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vfsVersion, showOpen]);
+  }, [vfsVersion, showOpen, showQuickOpen]);
+
+  const quickResults = useMemo(() => {
+    if (!showQuickOpen) return [];
+    const q = quickQuery.trim().toLowerCase();
+    const list = q
+      ? textFiles.filter((f) => f.name.toLowerCase().includes(q) || f.path.toLowerCase().includes(q))
+      : textFiles;
+    return list.slice(0, 14);
+  }, [showQuickOpen, quickQuery, textFiles]);
+
+  const activeDiffRev = showHistory && diffRevId ? revisions.find((r) => r.id === diffRevId) ?? null : null;
+  const activeDiffLines = useMemo(
+    () => (activeDiffRev ? computeLineDiff(activeDiffRev.content, activeTab?.content ?? '') : []),
+    [activeDiffRev, activeTab?.content],
+  );
 
   const saveTab = async (targetPath?: string) => {
     if (!activeTab) return;
@@ -915,6 +932,11 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
           e.preventDefault();
           void saveTab();
+        } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'p') {
+          e.preventDefault();
+          setQuickQuery('');
+          setQuickIdx(0);
+          setShowQuickOpen((v) => !v);
         }
       }}
     >
@@ -987,6 +1009,19 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         >
           <FolderOpen size={14} />
           <span>Open</span>
+        </button>
+        <button
+          type="button"
+          className={`tool-btn ${showQuickOpen ? 'tool-btn--active' : ''}`}
+          onClick={() => {
+            setQuickQuery('');
+            setQuickIdx(0);
+            setShowQuickOpen((v) => !v);
+          }}
+          title="Quick open file (Ctrl+P)"
+        >
+          <Search size={13} />
+          <span>Go</span>
         </button>
         <button type="button" className="tool-btn tool-btn--primary" onClick={() => void saveTab()}>
           <Save size={14} />
@@ -1168,6 +1203,65 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         </div>
       )}
 
+      {showQuickOpen && (
+        <form
+          className="editor__drawer editor__quick-open"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const chosen = quickResults[quickIdx];
+            if (chosen) {
+              openInTab(chosen.path);
+              setShowQuickOpen(false);
+            }
+          }}
+        >
+          <div className="editor__drawer-title">Quick Open (Ctrl+P) — type filename or path</div>
+          <input
+            type="text"
+            className="akos-modal__input"
+            value={quickQuery}
+            autoFocus
+            placeholder="e.g. Welcome.md or projects/hello.js"
+            onChange={(e) => {
+              setQuickQuery(e.target.value);
+              setQuickIdx(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setShowQuickOpen(false);
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setQuickIdx((i) => Math.min(Math.max(0, quickResults.length - 1), i + 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setQuickIdx((i) => Math.max(0, i - 1));
+              }
+            }}
+          />
+          <div className="editor__file-list">
+            {quickResults.length === 0 ? (
+              <div className="muted small">No matching text files in /home/user.</div>
+            ) : (
+              quickResults.map((f, idx) => (
+                <button
+                  key={f.path}
+                  type="button"
+                  className={`editor__file-item ${idx === quickIdx ? 'editor__file-item--active' : ''}`}
+                  onClick={() => {
+                    openInTab(f.path);
+                    setShowQuickOpen(false);
+                  }}
+                >
+                  <span>{f.name}</span>
+                  <span className="muted mono">{f.path}</span>
+                </button>
+              ))
+            )}
+          </div>
+        </form>
+      )}
+
       {showHistory && (
         <div className="editor__drawer">
           <div className="editor__drawer-title">
@@ -1185,18 +1279,40 @@ export function Editor({ win, vfsVersion }: EditorProps) {
                     {new Date(rev.savedAt).toLocaleString()}
                     <span className="muted mono"> · {rev.size} B</span>
                   </span>
-                  <button
-                    type="button"
-                    className="tool-btn"
-                    onClick={() => {
-                      updateActiveTab({ content: rev.content });
-                      setShowHistory(false);
-                      kernel.notify('Revision restored', 'Press Save (or wait for Autosave) to keep it.', 'info', 'editor');
-                    }}
-                  >
-                    <RotateCcw size={11} />
-                    <span>Restore</span>
-                  </button>
+                  <span style={{ display: 'inline-flex', gap: 6 }}>
+                    <button
+                      type="button"
+                      className={`tool-btn ${diffRevId === rev.id ? 'tool-btn--active' : ''}`}
+                      onClick={() => setDiffRevId((cur) => (cur === rev.id ? null : rev.id))}
+                    >
+                      <span>{diffRevId === rev.id ? 'Hide Diff' : 'Diff'}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="tool-btn"
+                      onClick={() => {
+                        updateActiveTab({ content: rev.content });
+                        setShowHistory(false);
+                        setDiffRevId(null);
+                        kernel.notify('Revision restored', 'Press Save (or wait for Autosave) to keep it.', 'info', 'editor');
+                      }}
+                    >
+                      <RotateCcw size={11} />
+                      <span>Restore</span>
+                    </button>
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+          {activeDiffRev && (
+            <div className="editor__diff" aria-label="Revision diff preview">
+              {activeDiffLines.map((line, i) => (
+                <div key={i} className={`diff-line diff-line--${line.kind}`}>
+                  <span className="diff-sign">
+                    {line.kind === 'add' ? '+' : line.kind === 'del' ? '-' : ' '}
+                  </span>
+                  <span>{line.text || '\u00a0'}</span>
                 </div>
               ))}
             </div>
