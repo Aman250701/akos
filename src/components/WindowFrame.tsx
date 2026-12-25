@@ -1,5 +1,5 @@
 import { memo, useRef, useState, type ReactNode } from 'react';
-import { Minus, Square, Copy, X } from 'lucide-react';
+import { Copy, Minus, Pin, PinOff, Square, X } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { getDockSafeBottom, getTopBarHeight, isMobileViewport } from '../kernel/layout';
 import type { SnapZone, WindowState } from '../kernel/types';
@@ -17,8 +17,37 @@ type ResizeDir = 'n' | 's' | 'e' | 'w' | 'ne' | 'nw' | 'se' | 'sw';
 
 const RESIZE_DIRS: ResizeDir[] = ['n', 's', 'e', 'w', 'ne', 'nw', 'se', 'sw'];
 
+const SNAP_PRESETS: Array<{ label: string; zones: Array<{ zone: Exclude<SnapZone, null>; cls: string; title: string }> }> = [
+  {
+    label: '50 / 50',
+    zones: [
+      { zone: 'left', cls: 'snap-cell--half', title: 'Left half' },
+      { zone: 'right', cls: 'snap-cell--half', title: 'Right half' },
+    ],
+  },
+  {
+    label: 'Thirds',
+    zones: [
+      { zone: 'left-third', cls: 'snap-cell--third', title: 'Left third' },
+      { zone: 'center-third', cls: 'snap-cell--third', title: 'Center third' },
+      { zone: 'right-third', cls: 'snap-cell--third', title: 'Right third' },
+    ],
+  },
+  {
+    label: 'Quarters',
+    zones: [
+      { zone: 'top-left', cls: 'snap-cell--q', title: 'Top left' },
+      { zone: 'top-right', cls: 'snap-cell--q', title: 'Top right' },
+      { zone: 'bottom-left', cls: 'snap-cell--q', title: 'Bottom left' },
+      { zone: 'bottom-right', cls: 'snap-cell--q', title: 'Bottom right' },
+    ],
+  },
+];
+
 export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPreview, children }: WindowFrameProps) {
   const [dragging, setDragging] = useState(false);
+  const [snapMenuOpen, setSnapMenuOpen] = useState(false);
+  const snapCloseTimer = useRef<number | null>(null);
   const frameRef = useRef<HTMLDivElement>(null);
   const lastSnapRef = useRef<SnapZone>(null);
 
@@ -27,6 +56,7 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
   const isMax = win.state === 'maximized';
   const topH = getTopBarHeight();
   const dockH = getDockSafeBottom();
+  const effectiveZ = win.pinned ? win.zIndex + 2000 : win.zIndex;
 
   const style = isMax
     ? {
@@ -34,15 +64,32 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
         top: topH,
         width: '100vw',
         height: `calc(100dvh - ${topH + dockH}px - env(safe-area-inset-bottom, 0px))`,
-        zIndex: win.zIndex,
+        zIndex: effectiveZ,
       }
     : {
         left: win.x,
         top: win.y,
         width: win.width,
         height: win.height,
-        zIndex: win.zIndex,
+        zIndex: effectiveZ,
       };
+
+  const openSnapMenu = () => {
+    if (isMobileViewport()) return;
+    if (snapCloseTimer.current !== null) {
+      window.clearTimeout(snapCloseTimer.current);
+      snapCloseTimer.current = null;
+    }
+    setSnapMenuOpen(true);
+  };
+
+  const scheduleCloseSnapMenu = () => {
+    if (snapCloseTimer.current !== null) window.clearTimeout(snapCloseTimer.current);
+    snapCloseTimer.current = window.setTimeout(() => {
+      setSnapMenuOpen(false);
+      onSnapPreview(null);
+    }, 180);
+  };
 
   const detectSnapZone = (clientX: number, clientY: number): SnapZone => {
     if (isMobileViewport()) return null;
@@ -256,6 +303,16 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
         <div className="window__controls">
           <button
             type="button"
+            className={`win-btn win-btn--pin ${win.pinned ? 'win-btn--pinned' : ''}`}
+            onClick={() => kernel.togglePinWindow(win.id)}
+            title={win.pinned ? 'Unpin window' : 'Pin window (Always on top)'}
+            aria-label={win.pinned ? 'Unpin window' : 'Pin window on top'}
+            aria-pressed={Boolean(win.pinned)}
+          >
+            {win.pinned ? <PinOff size={12} /> : <Pin size={12} />}
+          </button>
+          <button
+            type="button"
             className="win-btn win-btn--min"
             onClick={() => kernel.minimizeWindow(win.id)}
             title="Minimize"
@@ -263,15 +320,59 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
           >
             <Minus size={13} />
           </button>
-          <button
-            type="button"
-            className="win-btn win-btn--max"
-            onClick={() => kernel.toggleMaximizeWindow(win.id)}
-            title={isMax ? 'Restore' : 'Maximize'}
-            aria-label={isMax ? 'Restore window' : 'Maximize window'}
+          <div
+            className="win-snap-anchor"
+            onMouseEnter={openSnapMenu}
+            onMouseLeave={scheduleCloseSnapMenu}
           >
-            {isMax ? <Copy size={11} /> : <Square size={11} />}
-          </button>
+            <button
+              type="button"
+              className="win-btn win-btn--max"
+              onClick={() => {
+                setSnapMenuOpen(false);
+                kernel.toggleMaximizeWindow(win.id);
+              }}
+              onFocus={openSnapMenu}
+              title={isMax ? 'Restore (hover for snap layouts)' : 'Maximize (hover for snap layouts)'}
+              aria-label={isMax ? 'Restore window' : 'Maximize window'}
+            >
+              {isMax ? <Copy size={11} /> : <Square size={11} />}
+            </button>
+            {snapMenuOpen && (
+              <div
+                className="snap-menu"
+                role="menu"
+                aria-label="Window snap layouts"
+                onMouseEnter={openSnapMenu}
+                onMouseLeave={scheduleCloseSnapMenu}
+              >
+                {SNAP_PRESETS.map((preset) => (
+                  <div
+                    key={preset.label}
+                    className={`snap-menu__group snap-menu__group--${preset.zones.length}`}
+                    title={preset.label}
+                  >
+                    {preset.zones.map(({ zone, cls, title }) => (
+                      <button
+                        key={zone}
+                        type="button"
+                        role="menuitem"
+                        className={`snap-cell ${cls}`}
+                        title={title}
+                        aria-label={`Snap ${title}`}
+                        onMouseEnter={() => onSnapPreview(zone)}
+                        onClick={() => {
+                          setSnapMenuOpen(false);
+                          onSnapPreview(null);
+                          kernel.snapWindow(win.id, zone);
+                        }}
+                      />
+                    ))}
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
           <button
             type="button"
             className="win-btn win-btn--close"

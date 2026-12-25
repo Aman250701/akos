@@ -1,8 +1,5 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Calculator } from './apps/Calculator';
-import { Explorer } from './apps/Explorer';
-import { Settings } from './apps/Settings';
-import { TaskManager } from './apps/TaskManager';
 import { Terminal } from './apps/Terminal';
 import { BootScreen } from './components/BootScreen';
 import { ClockDropdown } from './components/ClockDropdown';
@@ -10,7 +7,6 @@ import { ControlCenter } from './components/ControlCenter';
 import { Desktop } from './components/Desktop';
 import { Dock } from './components/Dock';
 import { Launcher } from './components/Launcher';
-import { DiffModal } from './components/DiffModal';
 import { MobileFullscreenPrompt } from './components/MobileFullscreenPrompt';
 import { Notifications } from './components/Notifications';
 import { OnboardingCard } from './components/OnboardingCard';
@@ -22,7 +18,17 @@ import { kernel } from './kernel/kernel';
 import { getDockSafeBottom, getTopBarHeight } from './kernel/layout';
 import type { SnapZone, WindowState } from './kernel/types';
 
-// Lazy-load heavy modules (CodeMirror 6, media viewer, canvas studio, plugin SDK)
+// Lazy-load secondary apps & modals to keep initial main bundle well under 500 kB
+const Explorer = lazy(() => import('./apps/Explorer').then((m) => ({ default: m.Explorer })));
+const Settings = lazy(() => import('./apps/Settings').then((m) => ({ default: m.Settings })));
+const TaskManager = lazy(() =>
+  import('./apps/TaskManager').then((m) => ({ default: m.TaskManager })),
+);
+const DiffModal = lazy(() =>
+  import('./components/DiffModal').then((m) => ({ default: m.DiffModal })),
+);
+const ClockApp = lazy(() => import('./apps/ClockApp').then((m) => ({ default: m.ClockApp })));
+const WebViewer = lazy(() => import('./apps/WebViewer').then((m) => ({ default: m.WebViewer })));
 const Editor = lazy(() => import('./apps/Editor').then((m) => ({ default: m.Editor })));
 const Playground = lazy(() => import('./apps/Playground').then((m) => ({ default: m.Playground })));
 const Gallery = lazy(() => import('./apps/Gallery').then((m) => ({ default: m.Gallery })));
@@ -44,7 +50,11 @@ function AppFallback() {
 function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot>) {
   switch (win.appId) {
     case 'explorer':
-      return <Explorer win={win} vfsVersion={state.vfsVersion} />;
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <Explorer win={win} vfsVersion={state.vfsVersion} />
+        </Suspense>
+      );
     case 'terminal':
       return <Terminal win={win} />;
     case 'editor':
@@ -73,8 +83,24 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
       );
     case 'calculator':
       return <Calculator />;
+    case 'clock':
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <ClockApp />
+        </Suspense>
+      );
+    case 'browser':
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <WebViewer win={win} vfsVersion={state.vfsVersion} />
+        </Suspense>
+      );
     case 'tasks':
-      return <TaskManager vfsVersion={state.vfsVersion} />;
+      return (
+        <Suspense fallback={<AppFallback />}>
+          <TaskManager vfsVersion={state.vfsVersion} />
+        </Suspense>
+      );
     case 'store':
       return (
         <Suspense fallback={<AppFallback />}>
@@ -87,11 +113,13 @@ function renderApp(win: WindowState, state: ReturnType<typeof kernel.getSnapshot
       );
     case 'settings':
       return (
-        <Settings
-          settings={state.settings}
-          vfsVersion={state.vfsVersion}
-          initialSection={win.launchArgs?.section}
-        />
+        <Suspense fallback={<AppFallback />}>
+          <Settings
+            settings={state.settings}
+            vfsVersion={state.vfsVersion}
+            initialSection={win.launchArgs?.section}
+          />
+        </Suspense>
       );
   }
 }
@@ -250,14 +278,19 @@ export function App() {
 
   const topH = getTopBarHeight();
   const dockH = getDockSafeBottom();
-  const snapStyle =
-    snapZone === 'left'
-      ? { left: 8, top: topH + 8, width: 'calc(50vw - 12px)', height: `calc(100dvh - ${topH + dockH + 16}px)` }
-      : snapZone === 'right'
-        ? { left: 'calc(50vw + 4px)', top: topH + 8, width: 'calc(50vw - 12px)', height: `calc(100dvh - ${topH + dockH + 16}px)` }
-        : snapZone === 'top'
-          ? { left: 6, top: topH + 6, width: 'calc(100vw - 12px)', height: `calc(100dvh - ${topH + dockH + 12}px)` }
-          : null;
+  const snapMap: Record<Exclude<SnapZone, null>, React.CSSProperties> = {
+    left: { left: 8, top: topH + 8, width: 'calc(50vw - 12px)', height: `calc(100dvh - ${topH + dockH + 16}px)` },
+    right: { left: 'calc(50vw + 4px)', top: topH + 8, width: 'calc(50vw - 12px)', height: `calc(100dvh - ${topH + dockH + 16}px)` },
+    top: { left: 6, top: topH + 6, width: 'calc(100vw - 12px)', height: `calc(100dvh - ${topH + dockH + 12}px)` },
+    'top-left': { left: 8, top: topH + 8, width: 'calc(50vw - 12px)', height: `calc((100dvh - ${topH + dockH + 24}px) / 2)` },
+    'top-right': { left: 'calc(50vw + 4px)', top: topH + 8, width: 'calc(50vw - 12px)', height: `calc((100dvh - ${topH + dockH + 24}px) / 2)` },
+    'bottom-left': { left: 8, top: `calc(${topH + 16}px + (100dvh - ${topH + dockH + 24}px) / 2)`, width: 'calc(50vw - 12px)', height: `calc((100dvh - ${topH + dockH + 24}px) / 2)` },
+    'bottom-right': { left: 'calc(50vw + 4px)', top: `calc(${topH + 16}px + (100dvh - ${topH + dockH + 24}px) / 2)`, width: 'calc(50vw - 12px)', height: `calc((100dvh - ${topH + dockH + 24}px) / 2)` },
+    'left-third': { left: 8, top: topH + 8, width: 'calc((100vw - 32px) / 3)', height: `calc(100dvh - ${topH + dockH + 16}px)` },
+    'center-third': { left: 'calc(16px + (100vw - 32px) / 3)', top: topH + 8, width: 'calc((100vw - 32px) / 3)', height: `calc(100dvh - ${topH + dockH + 16}px)` },
+    'right-third': { left: 'calc(24px + (100vw - 32px) * 2 / 3)', top: topH + 8, width: 'calc((100vw - 32px) / 3)', height: `calc(100dvh - ${topH + dockH + 16}px)` },
+  };
+  const snapStyle = snapZone ? snapMap[snapZone] : null;
 
   return (
     <div className="os-root">
@@ -361,7 +394,9 @@ export function App() {
             </div>
           )}
           {diffModal && (
-            <DiffModal initialLeft={diffModal.left} onClose={() => setDiffModal(null)} />
+            <Suspense fallback={null}>
+              <DiffModal initialLeft={diffModal.left} onClose={() => setDiffModal(null)} />
+            </Suspense>
           )}
           <MobileFullscreenPrompt booted={state.booted} />
         </>

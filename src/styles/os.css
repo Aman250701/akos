@@ -2301,3 +2301,62 @@
     display: none;
   }
 }
+
+/* ── Window Pin & Snap Layout Picker ─────────────────────── */
+.win-btn--pinned {
+  color: var(--accent) !important;
+  background: var(--accent-soft) !important;
+}
+
+.win-snap-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.snap-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  right: -12px;
+  padding: 8px;
+  border-radius: 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(var(--blur-strength));
+  box-shadow: var(--shadow-window);
+  display: flex;
+  gap: 8px;
+  z-index: 60;
+}
+
+.snap-menu__group {
+  width: 62px;
+  height: 44px;
+  display: grid;
+  gap: 3px;
+}
+
+.snap-menu__group--2 {
+  grid-template-columns: 1fr 1fr;
+}
+
+.snap-menu__group--3 {
+  grid-template-columns: 1fr 1fr 1fr;
+}
+
+.snap-menu__group--4 {
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: 1fr 1fr;
+}
+
+.snap-cell {
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  background: var(--surface-card);
+  cursor: pointer;
+  padding: 0;
+}
+
+.snap-cell:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}

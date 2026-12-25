@@ -20,6 +20,7 @@ import { APP_MANIFESTS } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import type { AppCategory, AppId, VfsNode } from '../kernel/types';
 import { TRASH_DIR, joinPath } from '../kernel/vfs';
+import { clearCachedSnapshot } from '../kernel/vmSnapshot';
 import { AppIcon, FileTypeIcon } from './AppIcon';
 
 interface LauncherProps {
@@ -221,15 +222,13 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
         title: 'Clear Cached VM Snapshot',
         subtitle: 'Free Cache API storage used by the pre-booted Alpine snapshot',
         run: () => {
-          void import('../kernel/vmSnapshot').then(({ clearCachedSnapshot }) =>
-            clearCachedSnapshot().then(() => {
-              kernel.notify(
-                'VM cache cleared',
-                'Next boot will download a fresh Alpine snapshot.',
-                'info',
-              );
-            }),
-          );
+          void clearCachedSnapshot().then(() => {
+            kernel.notify(
+              'VM cache cleared',
+              'Next boot will download a fresh Alpine snapshot.',
+              'info',
+            );
+          });
         },
       },
       {

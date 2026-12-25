@@ -6,6 +6,8 @@ export type AppId =
   | 'paint'
   | 'gallery'
   | 'calculator'
+  | 'clock'
+  | 'browser'
   | 'tasks'
   | 'store'
   | 'settings';
@@ -36,7 +38,18 @@ export interface AppManifest {
 }
 
 export type WindowDisplayState = 'normal' | 'minimized' | 'maximized';
-export type SnapZone = 'left' | 'right' | 'top' | null;
+export type SnapZone =
+  | 'left'
+  | 'right'
+  | 'top'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right'
+  | 'left-third'
+  | 'center-third'
+  | 'right-third'
+  | null;
 
 export interface WindowBounds {
   x: number;
@@ -56,6 +69,7 @@ export interface WindowState extends WindowBounds {
   state: WindowDisplayState;
   snapZone: SnapZone;
   prevBounds: WindowBounds | null;
+  pinned?: boolean;
   workspace: number;
   launchArgs?: AppLaunchArgs;
 }
@@ -129,6 +143,11 @@ export interface OsSettings {
   doNotDisturb?: boolean;
   enableAltSnap?: boolean;
   launcherShortcut?: 'both' | 'ctrl+k' | 'alt+space';
+  customShortcuts?: {
+    terminal?: string;
+    wsPrev?: string;
+    wsNext?: string;
+  };
   desktopShortcuts?: AppId[];
   pinnedApps?: AppId[];
   favoriteApps?: AppId[];

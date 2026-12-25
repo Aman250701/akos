@@ -87,6 +87,7 @@ export class AkosKernel {
   private toastTimers = new Map<string, number>();
   private bootStarted = false;
   private undoStack: UndoEntry[] = [];
+  private showDesktopSavedIds: string[] = [];
 
   private state: KernelState = {
     booted: false,
@@ -604,10 +605,21 @@ export class AkosKernel {
     const vh = Math.max(400, window.innerHeight - topH - dockH);
     const pad = 8;
     const halfW = Math.floor((vw - pad * 3) / 2);
-    const target: WindowBounds =
-      zone === 'left'
-        ? { x: pad, y: topH + pad, width: halfW, height: vh - pad * 2 }
-        : { x: pad * 2 + halfW, y: topH + pad, width: halfW, height: vh - pad * 2 };
+    const halfH = Math.floor((vh - pad * 3) / 2);
+    const thirdW = Math.floor((vw - pad * 4) / 3);
+    const fullH = vh - pad * 2;
+    const targets: Record<Exclude<SnapZone, null | 'top'>, WindowBounds> = {
+      left: { x: pad, y: topH + pad, width: halfW, height: fullH },
+      right: { x: pad * 2 + halfW, y: topH + pad, width: halfW, height: fullH },
+      'top-left': { x: pad, y: topH + pad, width: halfW, height: halfH },
+      'top-right': { x: pad * 2 + halfW, y: topH + pad, width: halfW, height: halfH },
+      'bottom-left': { x: pad, y: topH + pad * 2 + halfH, width: halfW, height: halfH },
+      'bottom-right': { x: pad * 2 + halfW, y: topH + pad * 2 + halfH, width: halfW, height: halfH },
+      'left-third': { x: pad, y: topH + pad, width: thirdW, height: fullH },
+      'center-third': { x: pad * 2 + thirdW, y: topH + pad, width: thirdW, height: fullH },
+      'right-third': { x: pad * 3 + thirdW * 2, y: topH + pad, width: thirdW, height: fullH },
+    };
+    const target: WindowBounds = targets[zone];
     this.setState({
       activeWindowId: windowId,
       windows: this.state.windows.map((w) =>
@@ -628,6 +640,47 @@ export class AkosKernel {
           : w,
       ),
     });
+  };
+
+  togglePinWindow = (windowId: string): void => {
+    this.setState({
+      windows: this.state.windows.map((w) =>
+        w.id === windowId ? { ...w, pinned: !w.pinned, zIndex: ++this.zCounter } : w,
+      ),
+    });
+  };
+
+  toggleShowDesktop = (): void => {
+    const ws = this.state.activeWorkspace;
+    const visible = this.state.windows.filter((w) => w.workspace === ws && w.state !== 'minimized');
+    if (visible.length > 0) {
+      this.showDesktopSavedIds = visible.map((w) => w.id);
+      for (const w of visible) this.procs.setStatus(w.pid, 'sleeping');
+      this.setState({
+        activeWindowId: null,
+        windows: this.state.windows.map((w) =>
+          this.showDesktopSavedIds.includes(w.id) ? { ...w, state: 'minimized' as const } : w,
+        ),
+      });
+      return;
+    }
+    if (this.showDesktopSavedIds.length > 0) {
+      const toRestore = new Set(this.showDesktopSavedIds);
+      this.showDesktopSavedIds = [];
+      for (const w of this.state.windows) {
+        if (toRestore.has(w.id)) this.procs.setStatus(w.pid, 'running');
+      }
+      const nextActive =
+        this.state.windows
+          .filter((w) => toRestore.has(w.id))
+          .sort((a, b) => b.zIndex - a.zIndex)[0]?.id ?? null;
+      this.setState({
+        activeWindowId: nextActive,
+        windows: this.state.windows.map((w) =>
+          toRestore.has(w.id) ? { ...w, state: 'normal' as const } : w,
+        ),
+      });
+    }
   };
 
   updateWindowBounds = (windowId: string, bounds: Partial<WindowBounds>): void => {

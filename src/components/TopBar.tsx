@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Bell, BellOff, Maximize2, Minimize2, Moon, Search, Sun, WifiOff } from 'lucide-react';
+import { Activity, Bell, BellOff, Maximize2, Minimize2, MonitorDown, Moon, Search, Sun, WifiOff } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import type { OsSettings, WindowState } from '../kernel/types';
@@ -173,6 +173,16 @@ export const TopBar = memo(function TopBar({
             <span>Offline</span>
           </span>
         )}
+
+        <button
+          type="button"
+          className="top-bar__icon-btn top-bar__desktop-only"
+          onClick={() => kernel.toggleShowDesktop()}
+          title="Show Desktop (minimize or restore all windows)"
+          aria-label="Show desktop"
+        >
+          <MonitorDown size={13} />
+        </button>
 
         <button
           type="button"
