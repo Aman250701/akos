@@ -131,7 +131,7 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
     };
   }, [settings.customWallpaperPath, vfsVersion]);
 
-  // Reload icon positions whenever boot completes or layout changes (e.g., dragging from Dock)
+  // Reload icon positions whenever boot completes or layout changes (e.g., dragging from Dock or factory reset)
   useEffect(() => {
     if (!booted) return;
     try {
@@ -140,9 +140,12 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
         if (parsed && typeof parsed === 'object') {
           setPositions(parsed);
         }
+      } else {
+        setPositions({});
+        setSelectedIds([]);
       }
     } catch {
-      // Ignore corrupt layout file
+      setPositions({});
     }
   }, [booted, vfsVersion]);
 

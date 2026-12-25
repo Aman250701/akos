@@ -1066,6 +1066,7 @@ export class AkosKernel {
 
   resetSystem = async (): Promise<void> => {
     this.undoStack = [];
+    this.showDesktopSavedIds = [];
     unmountLocalFolder();
     await clearAllRevisions();
     try {
@@ -1075,8 +1076,12 @@ export class AkosKernel {
         'akos_editor_prefs_v1',
         'akos_editor_recent_v1',
         'akos_term_font_size',
+        'akos_term_font_family',
+        'akos_term_scheme',
         'akos_vm_relay_url',
         'akos_fs_prompt_shown',
+        'akos_starred_paths_v1',
+        'akos_onboarding_dismissed_v1',
         RECENT_APPS_KEY,
       ]) {
         localStorage.removeItem(key);
@@ -1084,10 +1089,10 @@ export class AkosKernel {
     } catch {
       // Ignore storage access errors
     }
-    this.setState({ clipboard: null, undoCount: 0 });
+    this.setState({ clipboard: null, undoCount: 0, notificationHistory: [], notifications: [] });
     await this.vfs.reset();
     await this.updateSettings({ ...DEFAULT_SETTINGS });
-    this.notify('System reset', 'Virtual filesystem, history, and preferences restored to defaults.', 'info', 'settings');
+    this.notify('System reset', 'Virtual filesystem, desktop layout, history, and preferences restored to defaults.', 'info', 'settings');
   };
 
   dispose(): void {
