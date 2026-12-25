@@ -71,9 +71,10 @@ function defaultPosition(index: number): IconPos {
   };
 }
 
-function clampPos(x: number, y: number): IconPos {
+function clampPos(x: number, y: number, reserveWidgets = false): IconPos {
   const m = getIconMetrics();
-  const maxX = Math.max(m.startX, window.innerWidth - m.w - 10);
+  const rightMargin = reserveWidgets && window.innerWidth >= 1024 ? 276 : 10;
+  const maxX = Math.max(m.startX, window.innerWidth - m.w - rightMargin);
   const maxY = Math.max(m.startY, window.innerHeight - m.h - getDockSafeBottom() - 8);
   return {
     x: Math.round(Math.max(8, Math.min(maxX, x))),
@@ -209,7 +210,7 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
 
     for (const item of items) {
       if (positions[item.id]) {
-        const clamped = clampPos(positions[item.id].x, positions[item.id].y);
+        const clamped = clampPos(positions[item.id].x, positions[item.id].y, Boolean(settings.showDesktopWidgets));
         if (!occupied.some((o) => overlaps(o, clamped))) {
           map[item.id] = clamped;
           occupied.push(clamped);
@@ -220,17 +221,17 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
     let slot = 0;
     for (const item of items) {
       if (map[item.id]) continue;
-      let candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y);
+      let candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y, Boolean(settings.showDesktopWidgets));
       while (slot < 160 && occupied.some((o) => overlaps(o, candidate))) {
         slot += 1;
-        candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y);
+        candidate = clampPos(defaultPosition(slot).x, defaultPosition(slot).y, Boolean(settings.showDesktopWidgets));
       }
       map[item.id] = candidate;
       occupied.push(candidate);
       slot += 1;
     }
     return map;
-  }, [items, positions, viewport]);
+  }, [items, positions, viewport, settings.showDesktopWidgets]);
 
   const openItem = (item: DesktopItem) => {
     if (item.kind === 'trash') {
@@ -885,7 +886,7 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
                   : undefined;
             const isDropTarget = Boolean(dropDir && dropTargetDir === dropDir);
             const pos = effectivePositions[item.id] ?? defaultPosition(idx);
-            const clamped = clampPos(pos.x, pos.y);
+            const clamped = clampPos(pos.x, pos.y, Boolean(settings.showDesktopWidgets));
             return (
               <button
                 key={item.id}

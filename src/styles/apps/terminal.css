@@ -421,3 +421,99 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* ── Terminal Contrast, Mobile Scroll & Light-Mode Chrome ─── */
+.term__tabs {
+  overflow-x: auto;
+  flex-wrap: nowrap;
+  scrollbar-width: none;
+}
+
+.term__tabs::-webkit-scrollbar {
+  display: none;
+}
+
+.term__tabs > * {
+  flex-shrink: 0;
+}
+
+.linux-toolbar .tool-btn {
+  color: #e2e8f0;
+  border-color: rgba(255, 255, 255, 0.14);
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.linux-toolbar .tool-btn:hover:not(:disabled) {
+  color: #f8fafc;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.linux-toolbar .tool-btn--danger {
+  color: #fda4af;
+  border-color: rgba(251, 113, 133, 0.35);
+  background: rgba(251, 113, 133, 0.14);
+}
+
+.linux-cheat .icon-btn {
+  color: #e2e8f0;
+}
+
+.linux-cheat .icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #f8fafc;
+}
+
+:root[data-theme='light'] .term__tabs,
+:root[data-theme='light'] .linux-toolbar,
+:root[data-theme='light'] .linux-cheat {
+  background: #f1f5f9;
+  border-bottom-color: rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme='light'] .term__tab,
+:root[data-theme='light'] .term__tab-btn,
+:root[data-theme='light'] .term__tab-close,
+:root[data-theme='light'] .term__font-val,
+:root[data-theme='light'] .linux-progress {
+  color: #475569;
+}
+
+:root[data-theme='light'] .term__tab--active {
+  color: #0f172a;
+}
+
+:root[data-theme='light'] .term__icon-action,
+:root[data-theme='light'] .term__select,
+:root[data-theme='light'] .linux-toolbar .tool-btn,
+:root[data-theme='light'] .linux-cheat__item {
+  color: #1e293b;
+  background: rgba(255, 255, 255, 0.85);
+  border-color: rgba(15, 23, 42, 0.14);
+}
+
+:root[data-theme='light'] .term__icon-action:hover,
+:root[data-theme='light'] .linux-toolbar .tool-btn:hover:not(:disabled),
+:root[data-theme='light'] .linux-cheat__item:hover:not(:disabled) {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+:root[data-theme='light'] .term__select option {
+  background: #ffffff;
+  color: #0f172a;
+}
+
+:root[data-theme='light'] .linux-toolbar .tool-btn--danger {
+  color: #be123c;
+  background: rgba(244, 63, 94, 0.1);
+  border-color: rgba(244, 63, 94, 0.3);
+}
+
+:root[data-theme='light'] .linux-cheat__head,
+:root[data-theme='light'] .linux-cheat .icon-btn {
+  color: #0f172a;
+}
+
+:root[data-theme='light'] .linux-cheat__item code {
+  color: #0369a1;
+}

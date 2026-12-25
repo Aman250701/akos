@@ -2360,3 +2360,22 @@
   background: var(--accent-soft);
   border-color: var(--accent);
 }
+
+/* ── Mobile Dock Overflow Safety ──────────────────────────── */
+@media (max-width: 767px) {
+  .dock {
+    max-width: calc(100vw - 12px);
+    overflow-x: auto;
+    scrollbar-width: none;
+    justify-content: safe center;
+    padding: 5px 8px;
+  }
+
+  .dock::-webkit-scrollbar {
+    display: none;
+  }
+
+  .dock > * {
+    flex-shrink: 0;
+  }
+}

@@ -61,7 +61,10 @@ export function LinuxConsole({
   const [showCheat, setShowCheat] = useState(false);
 
   useEffect(() => {
-    void kernel.linux.checkAssets();
+    if (vm.status === 'idle' && vm.assetsReady === null) {
+      void kernel.linux.checkAssets();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const active = vm.status === 'booting' || vm.status === 'running';

@@ -819,17 +819,7 @@ export class LinuxVmManager {
     });
     this.bootHadNet = Boolean(relayUrl);
 
-    const ready = await this.checkAssets(true);
-    if (!ready.alpine) {
-      this.setState({
-        status: 'error',
-        error: 'Assets for Alpine Linux 3.25 are missing in public/vm/. Run `npm run vm:setup` to download them.',
-        progressText: '',
-      });
-      return;
-    }
-
-    // Attempt fast snapshot restore (skips BIOS, kernel boot, and OpenRC completely)
+    // Try cached/available snapshot FIRST so snapshot boots skip redundant kernel/initrd HEAD probes
     let snapshotMeta: VmSnapshotMeta | null = null;
     let snapshotData: { buffer: ArrayBuffer; fromCache: boolean } | null = null;
     if (!opts?.skipSnapshot) {
@@ -843,6 +833,18 @@ export class LinuxVmManager {
       } catch (err) {
         logDiagnostic('vm:snapshot-attempt', err);
         snapshotData = null;
+      }
+    }
+
+    if (!snapshotData) {
+      const ready = await this.checkAssets(false);
+      if (!ready.alpine) {
+        this.setState({
+          status: 'error',
+          error: 'Assets for Alpine Linux 3.25 are missing in public/vm/. Run `npm run vm:setup` to download them.',
+          progressText: '',
+        });
+        return;
       }
     }
 
@@ -1295,6 +1297,7 @@ export class LinuxVmManager {
       const finalTree = collectGuestTree(fs9p, HOME_ROOT);
       this.knownGuestFiles = finalTree.files;
       this.knownGuestDirs = finalTree.dirs;
+      this.recordSyncEvent('push', 'write', `${HOME_ROOT} (${count} files)`);
       this.setState({
         syncedFileCount: count,
         lastSyncAt: Date.now(),

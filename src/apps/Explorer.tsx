@@ -9,7 +9,9 @@ import {
   ClipboardPaste,
   Clock,
   Download,
+  DownloadCloud,
   FilePlus2,
+  FileSearch,
   FolderPlus,
   HardDrive,
   Home,
@@ -33,6 +35,7 @@ import { ArchiveModal } from '../components/ArchiveModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ContextMenu } from '../components/ContextMenu';
 import { ExplorerPreviewPane } from '../components/ExplorerPreviewPane';
+import { UrlImportModal } from '../components/UrlImportModal';
 import { FileTypeIcon } from '../components/AppIcon';
 import { isAudioFile, isImageFile, isPdfFile, isVideoFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
@@ -96,6 +99,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [sortKey, setSortKey] = useState<'name' | 'size' | 'date'>('name');
   const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [filter, setFilter] = useState('');
+  const [contentSearch, setContentSearch] = useState(false);
+  const [showUrlImport, setShowUrlImport] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<string[]>([]);
   const [lastSelectedPath, setLastSelectedPath] = useState<string | null>(null);
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -196,7 +201,20 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       }
     }
     const q = filter.trim().toLowerCase();
-    const filtered = q ? base.filter((item) => item.name.toLowerCase().includes(q)) : base;
+    const filtered = !q
+      ? base
+      : contentSearch && !inLocal
+        ? kernel.vfs
+            .walk(inVirtual ? '/home/user' : cwd)
+            .filter((item) => {
+              if (item.path.startsWith(`${TRASH_DIR}/`) && !inTrash) return false;
+              if (item.name.toLowerCase().includes(q)) return true;
+              if (item.type === 'file' && !item.hasBlob && item.size <= 512 * 1024) {
+                return (item.content ?? '').toLowerCase().includes(q);
+              }
+              return false;
+            })
+        : base.filter((item) => item.name.toLowerCase().includes(q));
     const mul = sortDir === 'asc' ? 1 : -1;
     return [...filtered].sort((a, b) => {
       if (a.type !== b.type) return a.type === 'directory' ? -1 : 1;
@@ -209,7 +227,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) * mul;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd, inLocal, localEntries, vfsVersion, filter, sortKey, sortDir, starred]);
+  }, [cwd, inLocal, inVirtual, inTrash, localEntries, vfsVersion, filter, contentSearch, sortKey, sortDir, starred]);
 
   const toggleSort = (nextKey: 'name' | 'size' | 'date') => {
     if (sortKey === nextKey) {
@@ -971,9 +989,22 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
               type="text"
               value={filter}
               onChange={(e) => setFilter(e.target.value)}
-              placeholder="Filter…"
-              aria-label="Filter folder contents"
+              placeholder={contentSearch ? 'Search contents…' : 'Filter…'}
+              aria-label={contentSearch ? 'Search file contents' : 'Filter folder contents'}
             />
+            {!inLocal && (
+              <button
+                type="button"
+                className={`icon-btn ${contentSearch ? 'icon-btn--active' : ''}`}
+                style={{ width: 20, height: 20, padding: 0 }}
+                onClick={() => setContentSearch((v) => !v)}
+                title={contentSearch ? 'Searching file names & contents (grep)' : 'Click to also search inside file contents'}
+                aria-label="Toggle content search"
+                aria-pressed={contentSearch}
+              >
+                <FileSearch size={12} />
+              </button>
+            )}
           </div>
         </div>
 
@@ -1012,10 +1043,21 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                 <span>File</span>
               </button>
               {!inLocal && (
-                <button type="button" className="tool-btn" onClick={() => fileInputRef.current?.click()} title="Import files from your PC into AKOS">
-                  <Upload size={14} />
-                  <span>Import</span>
-                </button>
+                <>
+                  <button type="button" className="tool-btn" onClick={() => fileInputRef.current?.click()} title="Import files from your PC into AKOS">
+                    <Upload size={14} />
+                    <span>Import</span>
+                  </button>
+                  <button
+                    type="button"
+                    className="tool-btn"
+                    onClick={() => setShowUrlImport(true)}
+                    title="Import a raw file or ZIP archive from a public URL or GitHub"
+                  >
+                    <DownloadCloud size={14} />
+                    <span>URL</span>
+                  </button>
+                </>
               )}
               {!inLocal && kernel.getSnapshot().undoCount > 0 && (
                 <button
@@ -1343,6 +1385,16 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             const targets = confirmLocalDelete;
             setConfirmLocalDelete(null);
             void confirmDeleteLocal(targets);
+          }}
+        />
+      )}
+
+      {showUrlImport && (
+        <UrlImportModal
+          defaultDir={inLocal || inVirtual || inTrash ? '/home/user/Documents' : cwd}
+          onClose={() => setShowUrlImport(false)}
+          onImported={(targetPath, kind) => {
+            if (kind === 'zip') navigate(targetPath);
           }}
         />
       )}

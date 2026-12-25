@@ -138,6 +138,70 @@ export const WALLPAPERS: Record<WallpaperId, WallpaperPreset> = {
   },
 };
 
+export interface ThemePack {
+  id: string;
+  label: string;
+  subtitle: string;
+  theme: 'dark' | 'light';
+  accent: AccentId;
+  wallpaper: WallpaperId;
+  terminalScheme: 'akos-dark' | 'tokyo-night' | 'solarized-light' | 'matrix';
+  swatch: string;
+}
+
+export const THEME_PACKS: ThemePack[] = [
+  {
+    id: 'obsidian',
+    label: 'Obsidian',
+    subtitle: 'Default deep slate + sky accent',
+    theme: 'dark',
+    accent: 'sky',
+    wallpaper: 'aurora',
+    terminalScheme: 'akos-dark',
+    swatch: 'linear-gradient(135deg, #0d1526 0%, #38bdf8 100%)',
+  },
+  {
+    id: 'nord',
+    label: 'Nord Ocean',
+    subtitle: 'Pelagic teal + indigo calm',
+    theme: 'dark',
+    accent: 'indigo',
+    wallpaper: 'ocean',
+    terminalScheme: 'tokyo-night',
+    swatch: 'linear-gradient(135deg, #082032 0%, #818cf8 100%)',
+  },
+  {
+    id: 'catppuccin',
+    label: 'Catppuccin',
+    subtitle: 'Midnight violet + rose highlights',
+    theme: 'dark',
+    accent: 'violet',
+    wallpaper: 'midnight',
+    terminalScheme: 'tokyo-night',
+    swatch: 'linear-gradient(135deg, #0c0e18 0%, #c084fc 100%)',
+  },
+  {
+    id: 'daylight',
+    label: 'Daylight Mist',
+    subtitle: 'Airy silver glass + solarized light',
+    theme: 'light',
+    accent: 'sky',
+    wallpaper: 'daylight',
+    terminalScheme: 'solarized-light',
+    swatch: 'linear-gradient(135deg, #eef4fb 0%, #38bdf8 100%)',
+  },
+  {
+    id: 'matrix',
+    label: 'Matrix',
+    subtitle: 'Carbon graphite + emerald terminal',
+    theme: 'dark',
+    accent: 'emerald',
+    wallpaper: 'graphite',
+    terminalScheme: 'matrix',
+    swatch: 'linear-gradient(135deg, #052e16 0%, #34d399 100%)',
+  },
+];
+
 export const DEFAULT_SETTINGS: OsSettings = {
   theme: 'dark',
   accent: 'sky',

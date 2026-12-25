@@ -19,7 +19,7 @@ import { isImageFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import { analyzeVfsStorage } from '../kernel/storageAnalyzer';
 import { readStorageStats } from '../kernel/systemInfo';
-import { ACCENTS, WALLPAPERS } from '../kernel/theme';
+import { ACCENTS, THEME_PACKS, WALLPAPERS } from '../kernel/theme';
 import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
 import { downloadBlob, formatBytes, importHostFilesToVfs, joinPath, type VfsSnapshot } from '../kernel/vfs';
 import {
@@ -167,6 +167,55 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
         {section === 'appearance' && (
           <div className="settings__section">
             <h2>Appearance</h2>
+
+            <div className="setting-block">
+              <div className="setting-row__title">Theme Packs</div>
+              <div className="setting-row__desc" style={{ marginBottom: 6 }}>
+                Apply wallpaper, accent color, color mode, and Terminal theme in one click.
+              </div>
+              <div className="wallpaper-grid">
+                {THEME_PACKS.map((pack) => {
+                  const active =
+                    settings.theme === pack.theme &&
+                    settings.accent === pack.accent &&
+                    settings.wallpaper === pack.wallpaper &&
+                    !settings.customWallpaperPath;
+                  return (
+                    <button
+                      key={pack.id}
+                      type="button"
+                      className={`wp-card ${active ? 'active' : ''}`}
+                      onClick={() => {
+                        try {
+                          window.localStorage.setItem('akos_term_scheme', pack.terminalScheme);
+                        } catch {
+                          // Ignore storage errors
+                        }
+                        window.dispatchEvent(
+                          new CustomEvent('akos:terminal-scheme', { detail: pack.terminalScheme }),
+                        );
+                        void kernel.updateSettings({
+                          theme: pack.theme,
+                          accent: pack.accent,
+                          wallpaper: pack.wallpaper,
+                          customWallpaperPath: null,
+                        });
+                        kernel.notify(
+                          `${pack.label} theme applied`,
+                          pack.subtitle,
+                          'info',
+                          'settings',
+                        );
+                      }}
+                      title={pack.subtitle}
+                    >
+                      <div className="wp-card__preview" style={{ background: pack.swatch }} />
+                      <div className="wp-card__label">{pack.label}</div>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
 
             <div className="setting-row">
               <div>
@@ -853,6 +902,43 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                 <RotateCcw size={14} />
                 <span>Reboot</span>
               </button>
+            </div>
+
+            <div className="setting-block">
+              <div className="setting-row__title">About AKOS &amp; Changelog</div>
+              <div className="perf-card" style={{ gap: 6 }}>
+                <div className="perf-card__head">
+                  <span className="perf-card__label">AKOS 0.1.0</span>
+                  <span className="pill pill--ok">Alpine 3.25 · v86</span>
+                </div>
+                <ul className="muted small" style={{ margin: '2px 0 0', paddingLeft: 18, lineHeight: 1.55 }}>
+                  <li>Fast pre-booted Alpine 3.25 snapshot restore via Browser Cache API (~1.9s cached reload)</li>
+                  <li>Clean Alpine-first Terminal with themes, fonts, cheat sheet, and live OSC 9 status</li>
+                  <li>Snap layout picker, Always-on-Top pinning, Show Desktop, and Desktop Widgets</li>
+                  <li>Explorer Preview Pane, Starred/Recent, Content Search, ZIP Archive Viewer, and URL import</li>
+                  <li>Clock &amp; Pomodoro Timer, Web &amp; Docs Viewer, File Diff Tool, Storage Analyzer, and HTML Export</li>
+                </ul>
+                <div style={{ display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' }}>
+                  <a
+                    href="https://github.com/Aman250701/akos"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn--ghost"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <span>GitHub Repository</span>
+                  </a>
+                  <a
+                    href="https://github.com/Aman250701/akos/issues/new?title=AKOS%20Feedback"
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="btn btn--ghost"
+                    style={{ textDecoration: 'none' }}
+                  >
+                    <span>Send Feedback / Report Bug</span>
+                  </a>
+                </div>
+              </div>
             </div>
           </div>
         )}

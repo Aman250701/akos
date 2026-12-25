@@ -1,6 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Copy, X } from 'lucide-react';
+import { Check, Copy, ExternalLink, X } from 'lucide-react';
 import { getDiagnosticEvents, clearDiagnosticEvents } from '../kernel/diagnosticsLog';
 import { kernel } from '../kernel/kernel';
 import { getLocalMountInfo, isLocalMountSupported } from '../kernel/localMount';
@@ -180,6 +180,16 @@ export function DiagnosticsModal({ onClose }: DiagnosticsModalProps) {
         )}
 
         <div className="akos-modal__actions">
+          <a
+            href={`https://github.com/Aman250701/akos/issues/new?title=${encodeURIComponent('AKOS Bug Report')}&body=${encodeURIComponent(`### Description\nDescribe what happened.\n\n### Diagnostics\n\`\`\`json\n${reportJson.slice(0, 1800)}\n\`\`\``)}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="btn btn--ghost"
+            style={{ textDecoration: 'none', marginRight: 'auto' }}
+          >
+            <ExternalLink size={13} />
+            <span>Report Issue</span>
+          </a>
           <button type="button" className="btn btn--ghost" onClick={onClose}>
             Close
           </button>

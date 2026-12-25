@@ -140,6 +140,12 @@ export function App() {
   switcherRef.current = { open: switcherOpen, wins: switcherWins, idx: switcherIdx };
 
   useEffect(() => {
+    const onResize = () => kernel.clampWindowsToViewport();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+
+  useEffect(() => {
     const onSwUpdate = () => setSwUpdateReady(true);
     const onOpenDiff = (e: Event) => {
       const detail = (e as CustomEvent<{ left?: string }>).detail;

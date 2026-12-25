@@ -125,7 +125,8 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  width: 112px;
+  min-width: 96px;
+  flex: 0 1 142px;
   flex-shrink: 0;
   height: 28px;
   padding: 0 7px;
@@ -316,7 +317,7 @@
 
 /* ── Explorer Preview Pane & Archive Modal ────────────────── */
 .explorer-preview {
-  width: 224px;
+  width: 200px;
   flex-shrink: 0;
   border-left: 1px solid var(--border-subtle);
   background: var(--surface-sidebar);

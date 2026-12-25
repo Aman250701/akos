@@ -214,6 +214,17 @@ export function Terminal({ win }: TerminalProps) {
     }
   };
 
+  useEffect(() => {
+    const onSchemeSync = (e: Event) => {
+      const next = (e as CustomEvent<TerminalSchemeId>).detail;
+      if (next && TERMINAL_SCHEMES.some((s) => s.id === next)) {
+        setColorScheme(next);
+      }
+    };
+    window.addEventListener('akos:terminal-scheme', onSchemeSync);
+    return () => window.removeEventListener('akos:terminal-scheme', onSchemeSync);
+  }, []);
+
   const openQuickShell = () => {
     setQuickShellOpen(true);
     setActiveMode('shell');

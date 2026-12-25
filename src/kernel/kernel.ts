@@ -698,6 +698,28 @@ export class AkosKernel {
     });
   };
 
+  clampWindowsToViewport = (): void => {
+    if (typeof window === 'undefined') return;
+    const vw = window.innerWidth;
+    const topH = getTopBarHeight(vw);
+    const dockH = getDockSafeBottom(vw);
+    const maxH = Math.max(240, window.innerHeight - topH - dockH - 8);
+    let changed = false;
+    const next = this.state.windows.map((w) => {
+      if (w.state !== 'normal') return w;
+      const width = Math.min(w.width, Math.max(280, vw - 16));
+      const height = Math.min(w.height, maxH);
+      const x = Math.max(8, Math.min(Math.max(8, vw - width - 8), w.x));
+      const y = Math.max(topH + 4, Math.min(Math.max(topH + 4, window.innerHeight - dockH - height - 4), w.y));
+      if (width !== w.width || height !== w.height || x !== w.x || y !== w.y) {
+        changed = true;
+        return { ...w, x, y, width, height };
+      }
+      return w;
+    });
+    if (changed) this.setState({ windows: next });
+  };
+
   updateSettings = async (patch: Partial<OsSettings>): Promise<void> => {
     const next: OsSettings = mergeSettingsPatch(this.state.settings, patch);
     applyThemeToDocument(next);
