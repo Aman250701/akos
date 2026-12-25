@@ -6,12 +6,14 @@ import {
   Activity,
   ArrowDownToLine,
   ArrowUpFromLine,
+  BookOpen,
   Cpu,
   HardDrive,
   Play,
   RotateCcw,
   Square,
   Wifi,
+  X,
 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import { NETWORK_PRESETS } from '../kernel/linuxVm';
@@ -56,6 +58,7 @@ export function LinuxConsole({
   const isPresetRelay = NETWORK_PRESETS.some((p) => p.relayUrl === vm.relayUrl);
   const [useCustomRelay, setUseCustomRelay] = useState(!isPresetRelay && Boolean(vm.relayUrl));
   const [showDiag, setShowDiag] = useState(false);
+  const [showCheat, setShowCheat] = useState(false);
 
   useEffect(() => {
     void kernel.linux.checkAssets();
@@ -275,6 +278,16 @@ export function LinuxConsole({
           <button
             type="button"
             className="tool-btn tool-btn--icon"
+            onClick={() => setShowCheat((v) => !v)}
+            title="Alpine command cheat sheet & on-demand dev kit"
+            aria-label="Command cheat sheet"
+            aria-expanded={showCheat}
+          >
+            <BookOpen size={13} />
+          </button>
+          <button
+            type="button"
+            className="tool-btn tool-btn--icon"
             onClick={() => setShowDiag(true)}
             title="View system and VM diagnostics"
             aria-label="Diagnostics"
@@ -347,6 +360,61 @@ export function LinuxConsole({
             <Square size={11} />
             <span>Stop</span>
           </button>
+        </div>
+      )}
+
+      {active && showCheat && (
+        <div className="linux-cheat" role="region" aria-label="Alpine command cheat sheet">
+          <div className="linux-cheat__head">
+            <strong>Alpine Cheat Sheet</strong>
+            <button
+              type="button"
+              className="btn btn--primary"
+              disabled={vm.status !== 'running'}
+              onClick={() => {
+                kernel.linux.runCommand('apk add --no-cache git python3 curl nano');
+                setShowCheat(false);
+                termRef.current?.focus();
+              }}
+              title="Install git, python3, curl, and nano on demand (0 MB added to snapshot)"
+            >
+              Install Dev Kit
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={() => setShowCheat(false)}
+              aria-label="Close cheat sheet"
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <div className="linux-cheat__list">
+            {[
+              ['Install git', 'apk add --no-cache git'],
+              ['Install python3', 'apk add --no-cache python3'],
+              ['Install C toolchain', 'apk add --no-cache build-base'],
+              ['Check IP address', 'ip -4 addr show eth0'],
+              ['List synced home', 'ls -la /mnt/home/user'],
+              ['Check memory usage', 'free -m'],
+              ['Archive a folder', 'tar -czf backup.tar.gz Documents'],
+            ].map(([label, cmd]) => (
+              <button
+                key={cmd}
+                type="button"
+                className="linux-cheat__item"
+                disabled={vm.status !== 'running'}
+                onClick={() => {
+                  kernel.linux.runCommand(cmd);
+                  setShowCheat(false);
+                  termRef.current?.focus();
+                }}
+              >
+                <span>{label}</span>
+                <code className="mono">{cmd}</code>
+              </button>
+            ))}
+          </div>
         </div>
       )}
 

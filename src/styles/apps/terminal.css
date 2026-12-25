@@ -366,3 +366,58 @@
   background: rgba(56, 189, 248, 0.24);
   color: #e0f2fe;
 }
+
+/* ── Terminal Cheat Sheet Panel ───────────────────────────── */
+.linux-cheat {
+  padding: 8px 10px;
+  background: #0d1526;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.linux-cheat__head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: #f8fafc;
+}
+
+.linux-cheat__head strong {
+  flex: 1;
+}
+
+.linux-cheat__list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 5px;
+}
+
+.linux-cheat__item {
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.04);
+  color: #e2e8f0;
+  padding: 5px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  text-align: left;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.linux-cheat__item:hover:not(:disabled) {
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.linux-cheat__item code {
+  font-size: 10px;
+  color: #7dd3fc;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

@@ -65,6 +65,13 @@ export const NETWORK_PRESETS: LinuxNetworkPreset[] = [
   },
 ];
 
+export interface SyncLogEntry {
+  ts: number;
+  dir: 'push' | 'pull';
+  op: 'write' | 'mkdir' | 'delete';
+  path: string;
+}
+
 export interface LinuxVmSnapshot {
   status: LinuxVmStatus;
   distro: LinuxDistro;
@@ -87,6 +94,7 @@ export interface LinuxVmSnapshot {
   syncError: string | null;
   bootMode: 'snapshot' | 'cold' | null;
   snapshotCached: boolean;
+  syncLog: SyncLogEntry[];
 }
 
 interface Fs9pInode {
@@ -354,6 +362,7 @@ export class LinuxVmManager {
     syncError: null,
     bootMode: null,
     snapshotCached: false,
+    syncLog: [],
   };
 
   constructor(
@@ -553,6 +562,12 @@ export class LinuxVmManager {
   private setState(patch: Partial<LinuxVmSnapshot>): void {
     this.state = { ...this.state, ...patch };
     for (const cb of this.stateListeners) cb();
+  }
+
+  private recordSyncEvent(dir: 'push' | 'pull', op: 'write' | 'mkdir' | 'delete', path: string): void {
+    const entry: SyncLogEntry = { ts: Date.now(), dir, op, path };
+    const next = [entry, ...this.state.syncLog].slice(0, 12);
+    this.setState({ syncLog: next });
   }
 
   private appendByte(byte: number): void {
@@ -1089,6 +1104,7 @@ export class LinuxVmManager {
         for (const d of [...this.knownGuestDirs]) {
           if (d === path || d.startsWith(`${path}/`)) this.knownGuestDirs.delete(d);
         }
+        this.recordSyncEvent('push', 'delete', path);
         this.setState({ syncedFileCount: this.knownGuestFiles.size, lastSyncAt: Date.now() });
         return;
       }
@@ -1104,6 +1120,7 @@ export class LinuxVmManager {
         if (node.type === 'directory') {
           ensureGuestDir(emu, node.path);
           this.knownGuestDirs.add(node.path);
+          this.recordSyncEvent('push', 'mkdir', node.path);
         } else {
           const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
           ensureGuestDir(emu, parentDir);
@@ -1347,6 +1364,7 @@ export class LinuxVmManager {
               mimeType: decoded.mimeType,
               source: 'guest',
             });
+            this.recordSyncEvent('pull', 'write', path);
             changed += 1;
           }
         } catch {
@@ -1358,6 +1376,7 @@ export class LinuxVmManager {
         if (!nextTree.files.has(oldFile) && this.vfs.exists(oldFile)) {
           try {
             await this.vfs.delete(oldFile, false, '/', { source: 'guest' });
+            this.recordSyncEvent('pull', 'delete', oldFile);
             changed += 1;
           } catch {
             // Ignore delete error
@@ -1370,6 +1389,7 @@ export class LinuxVmManager {
         if (!nextTree.dirs.has(oldDir) && this.vfs.exists(oldDir)) {
           try {
             await this.vfs.delete(oldDir, true, '/', { source: 'guest' });
+            this.recordSyncEvent('pull', 'delete', oldDir);
             changed += 1;
           } catch {
             // Ignore delete error

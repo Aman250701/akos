@@ -7,6 +7,7 @@ import {
   ArrowUpDown,
   ChevronRight,
   ClipboardPaste,
+  Clock,
   Download,
   FilePlus2,
   FolderPlus,
@@ -22,6 +23,7 @@ import {
   RotateCcw,
   Search,
   Server,
+  Star,
   Trash2,
   Undo2,
   Upload,
@@ -34,6 +36,7 @@ import { ExplorerPreviewPane } from '../components/ExplorerPreviewPane';
 import { FileTypeIcon } from '../components/AppIcon';
 import { isAudioFile, isImageFile, isPdfFile, isVideoFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
+import { getStarredPaths, isStarredPath, toggleStarredPath } from '../kernel/starred';
 import {
   LOCAL_ROOT_PATH,
   basenameLocalPath,
@@ -103,6 +106,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [confirmLocalDelete, setConfirmLocalDelete] = useState<string[] | null>(null);
   const [showPreview, setShowPreview] = useState(false);
   const [archiveNode, setArchiveNode] = useState<VfsNode | null>(null);
+  const [starred, setStarred] = useState<string[]>(() => getStarredPaths());
   const [localMount, setLocalMount] = useState<LocalMountInfo | null>(() => getLocalMountInfo());
   const [pendingLocalName, setPendingLocalName] = useState<string | null>(() =>
     getPendingLocalFolderName(),
@@ -118,7 +122,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const cwd = history[histIdx] ?? '/home/user';
   const inLocal = isLocalPath(cwd);
-  const inTrash = !inLocal && (cwd === TRASH_DIR || cwd.startsWith(`${TRASH_DIR}/`));
+  const inVirtual = cwd === 'virtual:starred' || cwd === 'virtual:recent';
+  const inTrash = !inLocal && !inVirtual && (cwd === TRASH_DIR || cwd.startsWith(`${TRASH_DIR}/`));
   const clipboard = kernel.getSnapshot().clipboard;
 
   useEffect(() => {
@@ -165,7 +170,21 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const entries = useMemo<VfsNode[]>(() => {
     let base: VfsNode[];
-    if (inLocal) {
+    if (cwd === 'virtual:starred') {
+      base = starred
+        .map((p) => kernel.vfs.stat(p))
+        .filter((n): n is VfsNode => Boolean(n));
+    } else if (cwd === 'virtual:recent') {
+      try {
+        base = kernel.vfs
+          .walk('/home/user')
+          .filter((n) => n.type === 'file' && !n.path.startsWith(`${TRASH_DIR}/`))
+          .sort((a, b) => b.updatedAt - a.updatedAt)
+          .slice(0, 25);
+      } catch {
+        return [];
+      }
+    } else if (inLocal) {
       base = localEntries;
     } else {
       try {
@@ -190,7 +209,7 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       return a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }) * mul;
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cwd, inLocal, localEntries, vfsVersion, filter, sortKey, sortDir]);
+  }, [cwd, inLocal, localEntries, vfsVersion, filter, sortKey, sortDir, starred]);
 
   const toggleSort = (nextKey: 'name' | 'size' | 'date') => {
     if (sortKey === nextKey) {
@@ -203,7 +222,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
 
   const navigate = (nextPath: string) => {
     if (nextPath === cwd) return;
-    if (!isLocalPath(nextPath) && !kernel.vfs.exists(nextPath)) return;
+    const isVirt = nextPath === 'virtual:starred' || nextPath === 'virtual:recent';
+    if (!isVirt && !isLocalPath(nextPath) && !kernel.vfs.exists(nextPath)) return;
     const nextHist = history.slice(0, histIdx + 1);
     nextHist.push(nextPath);
     setHistory(nextHist);
@@ -212,11 +232,16 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     setLastSelectedPath(null);
     setRenamingPath(null);
     setFilter('');
-    const titleBase = isLocalPath(nextPath)
-      ? basenameLocalPath(nextPath)
-      : basename(nextPath) === '/'
-        ? 'Root'
-        : basename(nextPath);
+    const titleBase =
+      nextPath === 'virtual:starred'
+        ? 'Starred'
+        : nextPath === 'virtual:recent'
+          ? 'Recent'
+          : isLocalPath(nextPath)
+            ? basenameLocalPath(nextPath)
+            : basename(nextPath) === '/'
+              ? 'Root'
+              : basename(nextPath);
     kernel.setWindowTitle(win.id, `${titleBase} — File Explorer`);
   };
 
@@ -574,6 +599,11 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     }
     const items: ContextMenuEntry[] = [
       { id: 'open', label: 'Open', onSelect: () => openNode(node) },
+      {
+        id: 'star',
+        label: isStarredPath(node.path) ? 'Remove from Starred' : 'Add to Starred',
+        onSelect: () => setStarred(toggleStarredPath(node.path)),
+      },
       ...(node.type === 'file'
         ? [
             ...(/\.zip$/i.test(node.name)
@@ -757,6 +787,22 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     >
       <aside className="explorer__sidebar">
         <div className="explorer__sidebar-title">Places</div>
+        <button
+          type="button"
+          className={`explorer__place ${cwd === 'virtual:starred' ? 'explorer__place--active' : ''}`}
+          onClick={() => navigate('virtual:starred')}
+        >
+          <Star size={15} />
+          <span>Starred</span>
+        </button>
+        <button
+          type="button"
+          className={`explorer__place ${cwd === 'virtual:recent' ? 'explorer__place--active' : ''}`}
+          onClick={() => navigate('virtual:recent')}
+        >
+          <Clock size={15} />
+          <span>Recent</span>
+        </button>
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = cwd === item.path;

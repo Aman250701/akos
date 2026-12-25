@@ -138,6 +138,23 @@ export function DiagnosticsModal({ onClose }: DiagnosticsModalProps) {
           ))}
         </div>
 
+        {vm.syncLog.length > 0 && (
+          <div className="diag-grid" aria-label="9P sync activity log">
+            <div className="diag-row">
+              <span className="strong">9P Sync Activity ({vm.syncLog.length})</span>
+              <span className="muted small">Latest push / pull events</span>
+            </div>
+            {vm.syncLog.slice(0, 8).map((evt, idx) => (
+              <div key={`${evt.ts}-${idx}`} className="diag-row">
+                <span className="muted mono">
+                  {new Date(evt.ts).toLocaleTimeString()} · {evt.dir} {evt.op}
+                </span>
+                <span className="mono">{evt.path.replace('/home/user/', '~/')}</span>
+              </div>
+            ))}
+          </div>
+        )}
+
         {recentErrors.length > 0 && (
           <div className="diag-grid" aria-label="Recent diagnostic warnings">
             <div className="diag-row">
