@@ -152,6 +152,7 @@ export interface OsSettings {
   desktopShortcuts?: AppId[];
   pinnedApps?: AppId[];
   favoriteApps?: AppId[];
+  tiledWorkspaces?: number[];
 }
 
 export type NotificationLevel = 'info' | 'success' | 'warning' | 'error';

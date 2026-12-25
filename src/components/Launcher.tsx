@@ -139,6 +139,15 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
       },
       {
         kind: 'action',
+        id: 'act-tile',
+        title: kernel.isWorkspaceTiled()
+          ? 'Disable Auto-Tile (Floating Mode)'
+          : 'Toggle Auto-Tile on Current Workspace',
+        subtitle: 'Automatically arrange windows side-by-side with zero overlap',
+        run: () => kernel.toggleWorkspaceTiling(),
+      },
+      {
+        kind: 'action',
         id: 'act-sticky',
         title: 'New Sticky Note on Desktop',
         subtitle: 'Drop a movable, colorable sticky note onto the desktop',

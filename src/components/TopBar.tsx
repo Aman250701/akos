@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Bell, BellOff, Cpu, Maximize2, Minimize2, MonitorDown, Moon, Search, Sun, WifiOff } from 'lucide-react';
+import { Activity, Bell, BellOff, Cpu, LayoutGrid, Maximize2, Minimize2, MonitorDown, Moon, Search, Sun, WifiOff } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import {
@@ -165,6 +165,20 @@ export const TopBar = memo(function TopBar({
             </button>
           ))}
         </div>
+        <button
+          type="button"
+          className={`top-bar__tile-btn top-bar__desktop-only ${(settings.tiledWorkspaces ?? []).includes(activeWorkspace) ? 'active' : ''}`}
+          onClick={() => kernel.toggleWorkspaceTiling(activeWorkspace)}
+          title={
+            (settings.tiledWorkspaces ?? []).includes(activeWorkspace)
+              ? `Auto-Tile ON for Workspace ${activeWorkspace + 1} (click for floating)`
+              : `Enable Auto-Tile on Workspace ${activeWorkspace + 1}`
+          }
+          aria-label="Toggle auto-tiling"
+          aria-pressed={(settings.tiledWorkspaces ?? []).includes(activeWorkspace)}
+        >
+          <LayoutGrid size={12} />
+        </button>
         <span className="top-bar__sep top-bar__desktop-only" />
         <span className="top-bar__active top-bar__desktop-only">{activeAppLabel}</span>
       </div>

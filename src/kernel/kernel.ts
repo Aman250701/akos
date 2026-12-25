@@ -6,6 +6,7 @@ import { unmountLocalFolder } from './localMount';
 import { ProcessManager } from './processManager';
 import { clearAllRevisions } from './revisions';
 import { applyThemeToDocument, DEFAULT_SETTINGS, mergeSettingsPatch } from './theme';
+import { computeTiledLayout } from './tiling';
 import type {
   AppId,
   AppLaunchArgs,
@@ -426,7 +427,10 @@ export class AkosKernel {
       windows: [...this.state.windows, win],
       activeWindowId: windowId,
     });
-    return win;
+    if (this.isWorkspaceTiled(this.state.activeWorkspace)) {
+      this.applyTilingLayout(this.state.activeWorkspace);
+    }
+    return this.state.windows.find((w) => w.id === windowId) ?? win;
   };
 
   openPath = (path: string): void => {
@@ -454,6 +458,7 @@ export class AkosKernel {
   focusWindow = (windowId: string): void => {
     const win = this.state.windows.find((w) => w.id === windowId);
     if (!win) return;
+    const wasMinimized = win.state === 'minimized';
     const nextZ = ++this.zCounter;
     this.procs.setStatus(win.pid, 'running');
     this.setState({
@@ -465,6 +470,9 @@ export class AkosKernel {
           : w,
       ),
     });
+    if (wasMinimized && this.isWorkspaceTiled(win.workspace)) {
+      this.applyTilingLayout(win.workspace);
+    }
   };
 
   switchWorkspace = (workspace: number): void => {
@@ -480,11 +488,54 @@ export class AkosKernel {
   };
 
   moveWindowToWorkspace = (windowId: string, workspace: number): void => {
+    const win = this.state.windows.find((w) => w.id === windowId);
+    const prevWs = win?.workspace;
     const clamped = Math.max(0, Math.min(2, workspace));
     this.setState({
       windows: this.state.windows.map((w) =>
         w.id === windowId ? { ...w, workspace: clamped } : w,
       ),
+    });
+    if (prevWs !== undefined && this.isWorkspaceTiled(prevWs)) this.applyTilingLayout(prevWs);
+    if (this.isWorkspaceTiled(clamped)) this.applyTilingLayout(clamped);
+  };
+
+  isWorkspaceTiled = (workspace = this.state.activeWorkspace): boolean => {
+    return (this.state.settings.tiledWorkspaces ?? []).includes(workspace);
+  };
+
+  toggleWorkspaceTiling = (workspace = this.state.activeWorkspace): void => {
+    const current = this.state.settings.tiledWorkspaces ?? [];
+    const enabling = !current.includes(workspace);
+    const next = enabling ? [...current, workspace] : current.filter((w) => w !== workspace);
+    void this.updateSettings({ tiledWorkspaces: next });
+    if (enabling) {
+      this.applyTilingLayout(workspace);
+      this.notify('Auto-Tile enabled', `Workspace ${workspace + 1} windows are now tiled cleanly.`, 'info');
+    } else {
+      this.notify('Floating mode', `Workspace ${workspace + 1} returned to free window layout.`, 'info');
+    }
+  };
+
+  applyTilingLayout = (workspace = this.state.activeWorkspace): void => {
+    if (typeof window === 'undefined') return;
+    const vw = window.innerWidth;
+    if (vw < 768) return;
+    const topH = getTopBarHeight(vw);
+    const dockH = getDockSafeBottom(vw);
+    const vh = Math.max(320, window.innerHeight - topH - dockH);
+    const targets = this.state.windows.filter(
+      (w) => w.workspace === workspace && w.state === 'normal',
+    );
+    if (targets.length === 0) return;
+    const rects = computeTiledLayout(targets.length, { left: 0, top: topH, width: vw, height: vh }, 8);
+    const byId = new Map<string, WindowBounds>();
+    targets.forEach((w, idx) => byId.set(w.id, rects[idx]));
+    this.setState({
+      windows: this.state.windows.map((w) => {
+        const b = byId.get(w.id);
+        return b ? { ...w, ...b, snapZone: null } : w;
+      }),
     });
   };
 
@@ -530,6 +581,9 @@ export class AkosKernel {
       windows: remaining,
       activeWindowId: nextActive,
     });
+    if (this.isWorkspaceTiled(win.workspace)) {
+      this.applyTilingLayout(win.workspace);
+    }
   };
 
   killPid = (pid: number): boolean => {
@@ -561,6 +615,9 @@ export class AkosKernel {
       windows: updated,
       activeWindowId: nextActive,
     });
+    if (this.isWorkspaceTiled(win.workspace)) {
+      this.applyTilingLayout(win.workspace);
+    }
   };
 
   toggleMaximizeWindow = (windowId: string): void => {
@@ -738,6 +795,9 @@ export class AkosKernel {
       return w;
     });
     if (changed) this.setState({ windows: next });
+    if (this.isWorkspaceTiled(this.state.activeWorkspace)) {
+      this.applyTilingLayout(this.state.activeWorkspace);
+    }
   };
 
   updateSettings = async (patch: Partial<OsSettings>): Promise<void> => {
