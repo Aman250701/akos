@@ -86,6 +86,7 @@ export interface VfsNode {
   size: number;
   mimeType: string;
   content?: string;
+  hasBlob?: boolean;
   createdAt: number;
   updatedAt: number;
   mode: string;

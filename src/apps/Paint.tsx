@@ -55,25 +55,27 @@ export function Paint({ win }: { win: WindowState }) {
     let cancelled = false;
     const initialPath = win.launchArgs?.filePath;
     if (initialPath) {
-      try {
-        const data = kernel.vfs.readFile(initialPath);
-        if (data.startsWith('data:image/')) {
-          const img = new Image();
-          img.onload = () => {
-            if (cancelled) return;
-            fillBackground(ctx, canvas.width, canvas.height);
-            const scale = Math.min(canvas.width / img.width, canvas.height / img.height, 1);
-            const dw = img.width * scale;
-            const dh = img.height * scale;
-            ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
-          };
-          img.src = data;
-          setFilePath(initialPath);
-          kernel.setWindowTitle(win.id, `${basename(initialPath)} — Canvas Studio`);
+      void (async () => {
+        try {
+          const data = await kernel.vfs.readDataUrl(initialPath);
+          if (!cancelled && data.startsWith('data:image/')) {
+            const img = new Image();
+            img.onload = () => {
+              if (cancelled) return;
+              fillBackground(ctx, canvas.width, canvas.height);
+              const scale = Math.min(canvas.width / img.width, canvas.height / img.height, 1);
+              const dw = img.width * scale;
+              const dh = img.height * scale;
+              ctx.drawImage(img, (canvas.width - dw) / 2, (canvas.height - dh) / 2, dw, dh);
+            };
+            img.src = data;
+            setFilePath(initialPath);
+            kernel.setWindowTitle(win.id, `${basename(initialPath)} — Canvas Studio`);
+          }
+        } catch {
+          // Leave blank canvas if file can't be read
         }
-      } catch {
-        // Leave blank canvas if file can't be read
-      }
+      })();
     }
     return () => {
       cancelled = true;

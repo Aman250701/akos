@@ -11,7 +11,7 @@ import type {
   VfsNode,
   WallpaperId,
 } from '../kernel/types';
-import { TRASH_DIR, downloadVfsNodeToHost, importHostFilesToVfs, joinPath } from '../kernel/vfs';
+import { TRASH_DIR, downloadVfsNodeToHostAsync, importHostFilesToVfs, joinPath } from '../kernel/vfs';
 import { AppIcon, FileTypeIcon, FolderGraphic, TrashIconTile } from './AppIcon';
 import { ContextMenu } from './ContextMenu';
 import { ConfirmModal } from './ConfirmModal';
@@ -407,8 +407,9 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
           id: 'download',
           label: 'Download to PC',
           onSelect: () => {
-            downloadVfsNodeToHost(target);
-            kernel.notify('Downloaded', `Saved ${target.name} to your computer.`, 'success');
+            void downloadVfsNodeToHostAsync(kernel.vfs, target).then(() => {
+              kernel.notify('Downloaded', `Saved ${target.name} to your computer.`, 'success');
+            });
           },
         });
       }

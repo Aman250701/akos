@@ -123,6 +123,34 @@ describe('VirtualFileSystem CRUD, move/copy, Trash, and snapshots', () => {
     expect(await svgBlob.text()).toBe('<svg></svg>');
   });
 
+  it('stores binary base64 payloads in lazy blob store without keeping them in node.content', async () => {
+    const raw = new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10]);
+    const b64 = btoa(String.fromCharCode(...raw));
+    const node = await vfs.writeFile('/home/user/Pictures/pixel.png', `data:image/png;base64,${b64}`);
+    expect(node.hasBlob).toBe(true);
+    expect(node.content).toBeUndefined();
+    expect(node.size).toBe(raw.byteLength);
+
+    const blob = await vfs.readBlob('/home/user/Pictures/pixel.png');
+    expect(blob).not.toBeNull();
+    expect(new Uint8Array(await blob!.arrayBuffer())).toEqual(raw);
+
+    await vfs.copy('/home/user/Pictures/pixel.png', '/home/user/Pictures/pixel-copy.png');
+    const copyBlob = await vfs.readBlob('/home/user/Pictures/pixel-copy.png');
+    expect(new Uint8Array(await copyBlob!.arrayBuffer())).toEqual(raw);
+
+    await vfs.rename('/home/user/Pictures/pixel-copy.png', '/home/user/Pictures/pixel-moved.png');
+    expect(await vfs.readBlob('/home/user/Pictures/pixel-copy.png')).toBeNull();
+    expect(new Uint8Array(await (await vfs.readBlob('/home/user/Pictures/pixel-moved.png'))!.arrayBuffer())).toEqual(raw);
+
+    const snap = await vfs.exportSnapshotAsync();
+    const exportedNode = snap.nodes.find((n) => n.path === '/home/user/Pictures/pixel.png');
+    expect(exportedNode?.content?.startsWith('data:image/png;base64,')).toBe(true);
+
+    await vfs.delete('/home/user/Pictures/pixel-moved.png');
+    expect(await vfs.readBlob('/home/user/Pictures/pixel-moved.png')).toBeNull();
+  });
+
   it('emits prevPath on rename events so Linux 9P sync deletes ghost files', async () => {
     const localBus = new TypedEventBus<KernelEventMap>();
     const localVfs = new VirtualFileSystem(localBus);

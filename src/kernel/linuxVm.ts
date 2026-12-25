@@ -839,7 +839,9 @@ export class LinuxVmManager {
         } else {
           const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
           ensureGuestDir(emu, parentDir);
-          const bytes = encodeVfsContentToBytes(node.content ?? '');
+          const bytes = node.hasBlob
+            ? await this.vfs.readBlob(node.path).then((b) => (b ? b.arrayBuffer() : new ArrayBuffer(0))).then((ab) => new Uint8Array(ab))
+            : encodeVfsContentToBytes(node.content ?? '');
           try {
             await emu.create_file(node.path, bytes);
           } catch (err) {
@@ -966,7 +968,9 @@ export class LinuxVmManager {
         }
         const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
         ensureGuestDir(emu, parentDir);
-        const bytes = encodeVfsContentToBytes(node.content ?? '');
+        const bytes = node.hasBlob
+          ? await this.vfs.readBlob(node.path).then((b) => (b ? b.arrayBuffer() : new ArrayBuffer(0))).then((ab) => new Uint8Array(ab))
+          : encodeVfsContentToBytes(node.content ?? '');
         try {
           await emu.create_file(node.path, bytes);
           validFiles.add(node.path);

@@ -1004,10 +1004,11 @@ export class AkosKernel {
   }
 
   exportVfsBackup = (): void => {
-    const snapshot = this.vfs.exportSnapshot();
-    const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
-    downloadBlob(blob, `akos-vfs-backup-${new Date().toISOString().slice(0, 10)}.json`);
-    this.notify('Backup exported', `Saved ${snapshot.nodes.length} VFS nodes to JSON.`, 'success', 'settings');
+    void this.vfs.exportSnapshotAsync().then((snapshot) => {
+      const blob = new Blob([JSON.stringify(snapshot, null, 2)], { type: 'application/json' });
+      downloadBlob(blob, `akos-vfs-backup-${new Date().toISOString().slice(0, 10)}.json`);
+      this.notify('Backup exported', `Saved ${snapshot.nodes.length} VFS nodes to JSON.`, 'success', 'settings');
+    });
   };
 
   resetSystem = async (): Promise<void> => {

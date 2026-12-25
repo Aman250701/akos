@@ -2,8 +2,9 @@ import type { TypedEventBus } from './eventBus';
 import type { KernelEventMap, MountEntry, VfsNode, VfsNodeType } from './types';
 
 const DB_NAME = 'akos_vfs_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_NAME = 'nodes';
+const BLOB_STORE = 'blobs';
 export const TRASH_DIR = '/home/user/.trash';
 const TRASH_MANIFEST_PATH = '/home/user/.trash/.manifest.json';
 
@@ -117,18 +118,42 @@ export function isLikelyTextFile(file: File): boolean {
   return TEXT_EXT_RE.test(file.name);
 }
 
+const BASE64_DATA_URL_RE = /^data:([^;]+);base64,(.*)$/s;
+
+export function isBase64DataUrl(content: string): boolean {
+  return BASE64_DATA_URL_RE.test(content);
+}
+
+export function dataUrlToBlob(content: string, fallbackMime = 'application/octet-stream'): Blob {
+  const base64Match = BASE64_DATA_URL_RE.exec(content);
+  if (base64Match) {
+    const bin = atob(base64Match[2]);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new Blob([bytes], { type: base64Match[1] || fallbackMime });
+  }
+  return new Blob([content], { type: fallbackMime });
+}
+
+export async function blobToDataUrl(blob: Blob): Promise<string> {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  const mime = blob.type || 'application/octet-stream';
+  return `data:${mime};base64,${btoa(binary)}`;
+}
+
 export function vfsContentToBlob(node: Pick<VfsNode, 'content' | 'mimeType' | 'name'>): Blob {
   const content = node.content ?? '';
   if (content.startsWith('data:image/svg+xml;charset=utf-8,')) {
     const svg = decodeURIComponent(content.slice('data:image/svg+xml;charset=utf-8,'.length));
     return new Blob([svg], { type: 'image/svg+xml' });
   }
-  const base64Match = /^data:([^;]+);base64,(.*)$/s.exec(content);
-  if (base64Match) {
-    const bin = atob(base64Match[2]);
-    const bytes = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
-    return new Blob([bytes], { type: base64Match[1] || node.mimeType || 'application/octet-stream' });
+  if (isBase64DataUrl(content)) {
+    return dataUrlToBlob(content, node.mimeType || 'application/octet-stream');
   }
   return new Blob([content], { type: node.mimeType || 'text/plain;charset=utf-8' });
 }
@@ -149,6 +174,21 @@ export function downloadVfsNodeToHost(node: VfsNode): void {
   downloadBlob(vfsContentToBlob(node), node.name);
 }
 
+export async function downloadVfsNodeToHostAsync(
+  vfs: VirtualFileSystem,
+  node: VfsNode,
+): Promise<void> {
+  if (node.type !== 'file') return;
+  if (node.hasBlob) {
+    const blob = await vfs.readBlob(node.path);
+    if (blob) {
+      downloadBlob(blob, node.name);
+      return;
+    }
+  }
+  downloadVfsNodeToHost(node);
+}
+
 export async function downloadFolderAsZip(vfs: VirtualFileSystem, dirPath: string): Promise<number> {
   const norm = normalizePath(dirPath);
   const stat = vfs.stat(norm);
@@ -167,7 +207,8 @@ export async function downloadFolderAsZip(vfs: VirtualFileSystem, dirPath: strin
     if (node.type === 'directory') {
       zip.folder(rel);
     } else {
-      const buf = await vfsContentToBlob(node).arrayBuffer();
+      const blob = node.hasBlob ? await vfs.readBlob(node.path) : vfsContentToBlob(node);
+      const buf = blob ? await blob.arrayBuffer() : new ArrayBuffer(0);
       zip.file(rel, buf);
       fileCount += 1;
     }
@@ -195,13 +236,8 @@ export async function importHostFilesToVfs(
       const text = await file.text();
       await vfs.writeFile(dest, text, { mimeType: file.type || guessMimeType(file.name) });
     } else {
-      const dataUrl = await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        reader.onload = () => resolve(String(reader.result ?? ''));
-        reader.onerror = () => reject(reader.error ?? new Error('Failed to read file'));
-        reader.readAsDataURL(file);
-      });
-      await vfs.writeFile(dest, dataUrl, { mimeType: file.type || guessMimeType(file.name) });
+      // Store binary uploads directly as Blobs in IndexedDB without base64 inflation in RAM
+      await vfs.writeBlob(dest, file, { mimeType: file.type || guessMimeType(file.name) });
     }
   }
   return files.length;
@@ -275,6 +311,7 @@ const DEFAULT_MOUNTS: MountEntry[] = [
 
 export class VirtualFileSystem {
   private nodes = new Map<string, VfsNode>();
+  private memBlobs = new Map<string, Blob>();
   private db: IDBDatabase | null = null;
   private driver: 'indexeddb' | 'memory' = 'memory';
   private initialized = false;
@@ -299,8 +336,21 @@ export class VirtualFileSystem {
       this.driver = 'indexeddb';
       const stored = await this.loadAllFromDb();
       if (stored.length > 0) {
+        const migratedNodes: VfsNode[] = [];
+        const migratedBlobs: Array<{ path: string; blob: Blob }> = [];
         for (const node of stored) {
-          this.nodes.set(node.path, node);
+          if (node.type === 'file' && node.content && isBase64DataUrl(node.content)) {
+            const blob = dataUrlToBlob(node.content, node.mimeType);
+            const slim: VfsNode = { ...node, content: undefined, hasBlob: true, size: blob.size };
+            this.nodes.set(slim.path, slim);
+            migratedNodes.push(slim);
+            migratedBlobs.push({ path: slim.path, blob });
+          } else {
+            this.nodes.set(node.path, node);
+          }
+        }
+        if (migratedNodes.length > 0) {
+          await this.applyDbBatch(migratedNodes, [], migratedBlobs, []);
         }
         // Ensure core directories exist even after partial restores
         if (!this.nodes.has('/')) {
@@ -330,6 +380,9 @@ export class VirtualFileSystem {
         if (!db.objectStoreNames.contains(STORE_NAME)) {
           db.createObjectStore(STORE_NAME, { keyPath: 'path' });
         }
+        if (!db.objectStoreNames.contains(BLOB_STORE)) {
+          db.createObjectStore(BLOB_STORE, { keyPath: 'path' });
+        }
       };
       req.onsuccess = () => resolve(req.result);
       req.onerror = () => reject(req.error ?? new Error('Failed to open IndexedDB'));
@@ -350,40 +403,78 @@ export class VirtualFileSystem {
     });
   }
 
-  private async persistNode(node: VfsNode): Promise<void> {
+  private async getBlobRecord(path: string): Promise<Blob | null> {
+    if (!this.db) return this.memBlobs.get(path) ?? null;
+    return new Promise((resolve, reject) => {
+      const tx = this.db!.transaction(BLOB_STORE, 'readonly');
+      const req = tx.objectStore(BLOB_STORE).get(path);
+      req.onsuccess = () => {
+        const rec = req.result as { path: string; blob: Blob } | undefined;
+        resolve(rec?.blob ?? null);
+      };
+      req.onerror = () => reject(req.error ?? new Error('Failed to read VFS blob'));
+    });
+  }
+
+  private async persistNode(node: VfsNode, blobPut?: Blob | null, blobDelete = false): Promise<void> {
     if (!this.db) return;
     await new Promise<void>((resolve, reject) => {
-      const tx = this.db!.transaction(STORE_NAME, 'readwrite');
+      const storeNames = blobPut !== undefined || blobDelete ? [STORE_NAME, BLOB_STORE] : [STORE_NAME];
+      const tx = this.db!.transaction(storeNames, 'readwrite');
       tx.objectStore(STORE_NAME).put(node);
+      if (blobPut) {
+        tx.objectStore(BLOB_STORE).put({ path: node.path, blob: blobPut });
+      } else if (blobDelete) {
+        tx.objectStore(BLOB_STORE).delete(node.path);
+      }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   }
 
-  private async applyDbBatch(puts: VfsNode[], deletes: string[]): Promise<void> {
-    if (!this.db || (puts.length === 0 && deletes.length === 0)) return;
+  private async applyDbBatch(
+    puts: VfsNode[],
+    deletes: string[],
+    blobPuts: Array<{ path: string; blob: Blob }> = [],
+    blobDeletes: string[] = [],
+  ): Promise<void> {
+    if (
+      !this.db ||
+      (puts.length === 0 && deletes.length === 0 && blobPuts.length === 0 && blobDeletes.length === 0)
+    ) {
+      return;
+    }
     await new Promise<void>((resolve, reject) => {
-      const tx = this.db!.transaction(STORE_NAME, 'readwrite');
+      const useBlobs = blobPuts.length > 0 || blobDeletes.length > 0;
+      const tx = this.db!.transaction(useBlobs ? [STORE_NAME, BLOB_STORE] : [STORE_NAME], 'readwrite');
       const store = tx.objectStore(STORE_NAME);
-      for (const path of deletes) {
-        store.delete(path);
-      }
-      for (const node of puts) {
-        store.put(node);
+      for (const path of deletes) store.delete(path);
+      for (const node of puts) store.put(node);
+      if (useBlobs) {
+        const bStore = tx.objectStore(BLOB_STORE);
+        for (const path of blobDeletes) bStore.delete(path);
+        for (const entry of blobPuts) bStore.put(entry);
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   }
 
-  private async persistAll(): Promise<void> {
+  private async persistAll(blobs?: Array<{ path: string; blob: Blob }>): Promise<void> {
     if (!this.db) return;
     await new Promise<void>((resolve, reject) => {
-      const tx = this.db!.transaction(STORE_NAME, 'readwrite');
+      const tx = this.db!.transaction([STORE_NAME, BLOB_STORE], 'readwrite');
       const store = tx.objectStore(STORE_NAME);
+      const bStore = tx.objectStore(BLOB_STORE);
       store.clear();
+      bStore.clear();
       for (const node of this.nodes.values()) {
         store.put(node);
+      }
+      if (blobs) {
+        for (const entry of blobs) {
+          bStore.put(entry);
+        }
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -415,6 +506,7 @@ export class VirtualFileSystem {
 
   private seedDefaults(): void {
     this.nodes.clear();
+    this.memBlobs.clear();
     const dirs = [
       '/',
       '/bin',
@@ -612,11 +704,80 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     return node.content ?? '';
   }
 
+  async readBlob(path: string, cwd = '/'): Promise<Blob | null> {
+    const norm = normalizePath(path, cwd);
+    const node = this.nodes.get(norm);
+    if (!node || node.type !== 'file') return null;
+    if (node.hasBlob) return this.getBlobRecord(norm);
+    return vfsContentToBlob(node);
+  }
+
+  async readDataUrl(path: string, cwd = '/'): Promise<string> {
+    const norm = normalizePath(path, cwd);
+    const node = this.nodes.get(norm);
+    if (!node) throw new Error(`No such file: ${norm}`);
+    if (node.type !== 'file') throw new Error(`Is a directory: ${norm}`);
+    if (node.hasBlob) {
+      const blob = await this.getBlobRecord(norm);
+      if (!blob) return '';
+      return blobToDataUrl(blob);
+    }
+    return node.content ?? '';
+  }
+
+  async writeBlob(
+    path: string,
+    blob: Blob,
+    options?: { cwd?: string; mimeType?: string; silent?: boolean },
+  ): Promise<VfsNode> {
+    const norm = normalizePath(path, options?.cwd ?? '/');
+    const parent = dirname(norm);
+    if (!this.nodes.has(parent)) {
+      await this.mkdir(parent, true);
+    }
+    const parentNode = this.nodes.get(parent);
+    if (!parentNode || parentNode.type !== 'directory') {
+      throw new Error(`Parent is not a directory: ${parent}`);
+    }
+    const existing = this.nodes.get(norm);
+    if (existing && existing.type === 'directory') {
+      throw new Error(`Is a directory: ${norm}`);
+    }
+    const now = Date.now();
+    const mime = options?.mimeType ?? (blob.type || guessMimeType(norm));
+    const node: VfsNode = {
+      path: norm,
+      name: basename(norm),
+      type: 'file',
+      parentPath: norm === '/' ? null : dirname(norm),
+      size: blob.size,
+      mimeType: mime,
+      content: undefined,
+      hasBlob: true,
+      createdAt: existing?.createdAt ?? now,
+      updatedAt: now,
+      mode: existing?.mode ?? '-rw-r--r--',
+    };
+    this.nodes.set(norm, node);
+    this.memBlobs.set(norm, blob);
+    await this.persistNode(node, blob);
+    if (!options?.silent) {
+      this.bus.emit('vfs:change', { path: norm, op: 'write' });
+    }
+    return { ...node };
+  }
+
   async writeFile(
     path: string,
     content: string,
     options?: { cwd?: string; mimeType?: string; silent?: boolean },
   ): Promise<VfsNode> {
+    // Route base64 binary payloads into the lazy IndexedDB blobs store automatically
+    if (isBase64DataUrl(content)) {
+      const blob = dataUrlToBlob(content, options?.mimeType ?? guessMimeType(path));
+      return this.writeBlob(path, blob, options);
+    }
+
     const norm = normalizePath(path, options?.cwd ?? '/');
     const parent = dirname(norm);
     if (!this.nodes.has(parent)) {
@@ -632,11 +793,13 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       throw new Error(`Is a directory: ${norm}`);
     }
 
+    const hadBlob = Boolean(existing?.hasBlob);
     const now = Date.now();
     const node: VfsNode = existing
       ? {
           ...existing,
           content,
+          hasBlob: false,
           size: byteLength(content),
           mimeType: options?.mimeType ?? existing.mimeType,
           updatedAt: now,
@@ -644,7 +807,8 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       : this.makeNode(norm, 'file', content, options?.mimeType);
 
     this.nodes.set(norm, node);
-    await this.persistNode(node);
+    if (hadBlob) this.memBlobs.delete(norm);
+    await this.persistNode(node, undefined, hadBlob);
     if (!options?.silent) {
       this.bus.emit('vfs:change', { path: norm, op: 'write' });
     }
@@ -692,6 +856,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
     if (!node) throw new Error(`No such file or directory: ${norm}`);
 
     const deletedPaths: string[] = [];
+    const blobDeletes: string[] = [];
     if (node.type === 'directory') {
       const prefix = `${norm}/`;
       const descendants = [...this.nodes.keys()].filter((k) => k.startsWith(prefix));
@@ -699,14 +864,18 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
         throw new Error(`Directory not empty: ${norm}`);
       }
       for (const d of descendants) {
+        if (this.nodes.get(d)?.hasBlob) blobDeletes.push(d);
         this.nodes.delete(d);
+        this.memBlobs.delete(d);
         deletedPaths.push(d);
       }
     }
 
+    if (node.hasBlob) blobDeletes.push(norm);
     this.nodes.delete(norm);
+    this.memBlobs.delete(norm);
     deletedPaths.push(norm);
-    await this.applyDbBatch([], deletedPaths);
+    await this.applyDbBatch([], deletedPaths, [], blobDeletes);
     this.bus.emit('vfs:change', { path: norm, op: 'delete' });
   }
 
@@ -747,10 +916,21 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
 
     const puts: VfsNode[] = [];
     const deletes: string[] = [];
+    const blobPuts: Array<{ path: string; blob: Blob }> = [];
+    const blobDeletes: string[] = [];
     for (const [oldPath, oldNode] of entriesToMove) {
       const nextPath = oldPath === src ? dst : dst + oldPath.slice(src.length);
       this.nodes.delete(oldPath);
       deletes.push(oldPath);
+      if (oldNode.hasBlob) {
+        const blob = await this.getBlobRecord(oldPath);
+        this.memBlobs.delete(oldPath);
+        blobDeletes.push(oldPath);
+        if (blob) {
+          this.memBlobs.set(nextPath, blob);
+          blobPuts.push({ path: nextPath, blob });
+        }
+      }
       const moved: VfsNode = {
         ...oldNode,
         path: nextPath,
@@ -761,7 +941,7 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       this.nodes.set(nextPath, moved);
       puts.push(moved);
     }
-    await this.applyDbBatch(puts, deletes);
+    await this.applyDbBatch(puts, deletes, blobPuts, blobDeletes);
 
     this.bus.emit('vfs:change', { path: dst, prevPath: src, op: 'rename' });
     return { ...this.nodes.get(dst)! };
@@ -778,6 +958,10 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       existingDst && existingDst.type === 'directory' ? joinPath(dstRaw, basename(src)) : dstRaw;
 
     if (node.type === 'file') {
+      if (node.hasBlob) {
+        const blob = await this.getBlobRecord(src);
+        if (blob) return this.writeBlob(dst, blob, { mimeType: node.mimeType });
+      }
       return this.writeFile(dst, node.content ?? '', { mimeType: node.mimeType });
     }
 
@@ -795,6 +979,11 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       const target = dst + child.path.slice(src.length);
       if (child.type === 'directory') {
         await this.mkdir(target, true);
+      } else if (child.hasBlob) {
+        const blob = await this.getBlobRecord(child.path);
+        if (blob) {
+          await this.writeBlob(target, blob, { mimeType: child.mimeType, silent: true });
+        }
       } else {
         await this.writeFile(target, child.content ?? '', {
           mimeType: child.mimeType,
@@ -849,9 +1038,27 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
 
   exportSnapshot(): VfsSnapshot {
     return {
-      version: 1,
+      version: 2,
       exportedAt: Date.now(),
       nodes: [...this.nodes.values()].map((n) => ({ ...n })),
+    };
+  }
+
+  async exportSnapshotAsync(): Promise<VfsSnapshot> {
+    const nodes: VfsNode[] = [];
+    for (const node of this.nodes.values()) {
+      if (node.hasBlob) {
+        const blob = await this.getBlobRecord(node.path);
+        const content = blob ? await blobToDataUrl(blob) : '';
+        nodes.push({ ...node, content, hasBlob: false });
+      } else {
+        nodes.push({ ...node });
+      }
+    }
+    return {
+      version: 2,
+      exportedAt: Date.now(),
+      nodes,
     };
   }
 
@@ -860,16 +1067,25 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       throw new Error('Invalid AKOS VFS backup file');
     }
     this.nodes.clear();
+    this.memBlobs.clear();
+    const blobs: Array<{ path: string; blob: Blob }> = [];
     for (const node of snapshot.nodes) {
       if (node && typeof node.path === 'string' && (node.type === 'file' || node.type === 'directory')) {
         const norm = normalizePath(node.path);
-        this.nodes.set(norm, { ...node, path: norm });
+        if (node.type === 'file' && node.content && isBase64DataUrl(node.content)) {
+          const blob = dataUrlToBlob(node.content, node.mimeType);
+          this.memBlobs.set(norm, blob);
+          blobs.push({ path: norm, blob });
+          this.nodes.set(norm, { ...node, path: norm, content: undefined, hasBlob: true, size: blob.size });
+        } else {
+          this.nodes.set(norm, { ...node, path: norm });
+        }
       }
     }
     if (!this.nodes.has('/')) {
       this.nodes.set('/', this.makeNode('/', 'directory'));
     }
-    await this.persistAll();
+    await this.persistAll(blobs);
     this.bus.emit('vfs:change', { path: '/', op: 'reset' });
   }
 

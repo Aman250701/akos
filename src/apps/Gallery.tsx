@@ -26,11 +26,35 @@ import {
 import type { VfsNode, WindowState } from '../kernel/types';
 import {
   TRASH_DIR,
-  downloadVfsNodeToHost,
+  downloadVfsNodeToHostAsync,
   formatBytes,
   importHostFilesToVfs,
   vfsContentToBlob,
 } from '../kernel/vfs';
+
+function VfsThumbImg({ node }: { node: VfsNode }) {
+  const [src, setSrc] = useState<string>(node.hasBlob ? '' : node.content ?? '');
+
+  useEffect(() => {
+    if (!node.hasBlob) {
+      setSrc(node.content ?? '');
+      return;
+    }
+    let cancelled = false;
+    let url: string | null = null;
+    void kernel.vfs.readBlob(node.path).then((blob) => {
+      if (cancelled || !blob) return;
+      url = URL.createObjectURL(blob);
+      setSrc(url);
+    });
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
+  }, [node.path, node.hasBlob, node.content, node.updatedAt]);
+
+  return src ? <img src={src} alt={node.name} /> : null;
+}
 
 interface GalleryProps {
   win: WindowState;
@@ -114,20 +138,32 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
   }, [activeIsLocal, activePath]);
 
   useEffect(() => {
-    if (!activeNode || !isPdfFile(activeNode.path)) {
+    if (!activeNode || (!isPdfFile(activeNode.path) && !activeNode.hasBlob)) {
       setVfsBlobUrl(null);
       return;
     }
-    const url = URL.createObjectURL(vfsContentToBlob(activeNode));
-    setVfsBlobUrl(url);
-    return () => URL.revokeObjectURL(url);
+    let cancelled = false;
+    let url: string | null = null;
+    const load = async () => {
+      const blob = activeNode.hasBlob
+        ? await kernel.vfs.readBlob(activeNode.path)
+        : vfsContentToBlob(activeNode);
+      if (cancelled || !blob) return;
+      url = URL.createObjectURL(blob);
+      setVfsBlobUrl(url);
+    };
+    void load();
+    return () => {
+      cancelled = true;
+      if (url) URL.revokeObjectURL(url);
+    };
   }, [activeNode]);
 
   const activeMediaSrc = activeIsLocal
     ? localBlob?.path === activePath
       ? localBlob.url
       : ''
-    : activeNode && isPdfFile(activeNode.path)
+    : activeNode && (isPdfFile(activeNode.path) || activeNode.hasBlob)
       ? vfsBlobUrl ?? ''
       : activeNode?.content ?? '';
 
@@ -269,7 +305,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
               className="tool-btn"
               onClick={() => {
                 if (activeIsLocal) void downloadLocalFileToHost(displayPath);
-                else if (activeNode) downloadVfsNodeToHost(activeNode);
+                else if (activeNode) void downloadVfsNodeToHostAsync(kernel.vfs, activeNode);
               }}
             >
               <Download size={13} />
@@ -408,9 +444,7 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
                   }}
                 >
                   <div className="gallery__thumb">
-                    {isImageFile(item.path) && (
-                      <img src={item.content ?? ''} alt={item.name} />
-                    )}
+                    {isImageFile(item.path) && <VfsThumbImg node={item} />}
                     {isAudioFile(item.path) && <Music2 size={32} className="gallery__media-icon" />}
                     {isVideoFile(item.path) && <Film size={32} className="gallery__media-icon" />}
                     {isPdfFile(item.path) && (

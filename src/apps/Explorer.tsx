@@ -58,7 +58,7 @@ import {
   basename,
   dirname,
   downloadFolderAsZip,
-  downloadVfsNodeToHost,
+  downloadVfsNodeToHostAsync,
   formatBytes,
   importHostFilesToVfs,
   joinPath,
@@ -573,8 +573,9 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
               id: 'download',
               label: 'Download to PC',
               onSelect: () => {
-                downloadVfsNodeToHost(node);
-                kernel.notify('Downloaded', `Saved ${node.name} to your computer.`, 'success', 'explorer');
+                void downloadVfsNodeToHostAsync(kernel.vfs, node).then(() => {
+                  kernel.notify('Downloaded', `Saved ${node.name} to your computer.`, 'success', 'explorer');
+                });
               },
             },
           ]
@@ -958,8 +959,9 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
                     if (inLocal) {
                       void downloadLocalFileToHost(selectedNode.path);
                     } else {
-                      downloadVfsNodeToHost(selectedNode);
-                      kernel.notify('Downloaded', `Saved ${selectedNode.name} to your computer.`, 'success', 'explorer');
+                      void downloadVfsNodeToHostAsync(kernel.vfs, selectedNode).then(() => {
+                        kernel.notify('Downloaded', `Saved ${selectedNode.name} to your computer.`, 'success', 'explorer');
+                      });
                     }
                   }}
                 >
