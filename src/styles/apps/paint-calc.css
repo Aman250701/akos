@@ -615,6 +615,90 @@
   }
 }
 
+.paint-save-modal {
+  width: min(460px, calc(100vw - 28px));
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.paint-save-modal__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.paint-save-modal__field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.paint-save-modal__grow {
+  flex: 1;
+  min-width: 0;
+}
+
+.paint-save-modal__row {
+  display: flex;
+  gap: 10px;
+  align-items: flex-end;
+}
+
+.paint-save-modal__label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.paint-save-modal__presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 5px;
+}
+
+.paint-save-modal__input {
+  width: 100%;
+  height: 32px;
+  font-size: 12.5px;
+  font-family: var(--font-mono);
+}
+
+.paint-save-modal__fmt {
+  width: 96px;
+}
+
+.paint-save-modal__fmt .paint__seg-btn {
+  height: 32px;
+}
+
+.paint-save-modal__preview {
+  padding: 6px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border-subtle);
+  background: var(--surface-input);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.paint-save-modal__error {
+  font-size: 12px;
+  color: var(--danger);
+}
+
+.paint-save-modal__actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 /* ── Calculator ──────────────────────────────────────────── */
 .calc {
   display: flex;

@@ -376,7 +376,7 @@ export const WindowFrame = memo(function WindowFrame({ win, isActive, onSnapPrev
           <button
             type="button"
             className="win-btn win-btn--close"
-            onClick={() => kernel.closeWindow(win.id)}
+            onClick={() => kernel.requestCloseWindow(win.id)}
             title="Close"
             aria-label="Close window"
           >

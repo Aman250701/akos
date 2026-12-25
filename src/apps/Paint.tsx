@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowUpRight,
   Brush,
@@ -12,6 +13,7 @@ import {
   EyeOff,
   FlipHorizontal2,
   FlipVertical2,
+  FolderOpen,
   Grid3x3,
   Highlighter,
   Layers,
@@ -33,7 +35,7 @@ import {
 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import type { WindowState } from '../kernel/types';
-import { basename, joinPath } from '../kernel/vfs';
+import { basename, dirname, joinPath } from '../kernel/vfs';
 import {
   floodFillImageData,
   getToolCursorCss,
@@ -164,6 +166,32 @@ function getInitialBg(): string {
   return '#0f172a';
 }
 
+const SAVE_FOLDER_PRESETS = [
+  { label: 'Pictures', path: '/home/user/Pictures' },
+  { label: 'Desktop', path: '/home/user/Desktop' },
+  { label: 'Documents', path: '/home/user/Documents' },
+  { label: 'Downloads', path: '/home/user/Downloads' },
+];
+
+function stripImageExt(name: string): string {
+  return name.replace(/\.(png|jpe?g|webp|svg)$/i, '') || 'sketch';
+}
+
+function normalizeSaveFileName(raw: string, format: 'png' | 'jpeg'): string {
+  const cleaned = raw.trim().replace(/[\\/]/g, '-');
+  const ext = format === 'jpeg' ? '.jpg' : '.png';
+  if (!cleaned) return `sketch${ext}`;
+  const stem = cleaned.replace(/\.(png|jpe?g|webp|svg)$/i, '');
+  return `${stem || 'sketch'}${ext}`;
+}
+
+interface SaveModalState {
+  mode: 'save' | 'close';
+  folder: string;
+  fileName: string;
+  format: 'png' | 'jpeg';
+}
+
 export function Paint({ win }: { win: WindowState }) {
   const rootRef = useRef<HTMLDivElement>(null);
   const stageRef = useRef<HTMLDivElement>(null);
@@ -196,6 +224,10 @@ export function Paint({ win }: { win: WindowState }) {
   const [showGrid, setShowGrid] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(true);
   const [filePath, setFilePath] = useState<string | null>(win.launchArgs?.filePath ?? null);
+  const [isDirty, setIsDirty] = useState(false);
+  const [saveModal, setSaveModal] = useState<SaveModalState | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [undoCount, setUndoCount] = useState(0);
   const [redoCount, setRedoCount] = useState(0);
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number } | null>(null);
@@ -208,6 +240,7 @@ export function Paint({ win }: { win: WindowState }) {
   const [renamingLayerId, setRenamingLayerId] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
 
+  const isDirtyRef = useRef(isDirty);
   const layersRef = useRef(layers);
   const bgColorRef = useRef(bgColor);
   const docSizeRef = useRef(docSize);
@@ -227,6 +260,25 @@ export function Paint({ win }: { win: WindowState }) {
   );
   const activeToolDef = TOOL_MAP.get(tool) ?? TOOL_DEFS[0];
   const activeSize = tool === 'eraser' ? eraserSize : tool === 'text' ? fontSize : brushSize;
+
+  useEffect(() => {
+    isDirtyRef.current = isDirty;
+  }, [isDirty]);
+
+  useEffect(() => {
+    const label = filePath ? basename(filePath) : 'Untitled';
+    kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${label} — Canvas Studio`);
+  }, [filePath, isDirty, win.id]);
+
+  useEffect(() => {
+    if (!isDirty) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [isDirty]);
 
   useEffect(() => {
     layersRef.current = layers;
@@ -360,7 +412,7 @@ export function Paint({ win }: { win: WindowState }) {
           setLayers([{ id: 'layer-1', name: basename(initialPath), visible: true, opacity: 1 }]);
           setActiveLayerId('layer-1');
           setFilePath(initialPath);
-          kernel.setWindowTitle(win.id, `${basename(initialPath)} — Canvas Studio`);
+          setIsDirty(false);
         };
         img.src = data;
       } catch {
@@ -407,6 +459,7 @@ export function Paint({ win }: { win: WindowState }) {
     redoStackRef.current = [];
     setUndoCount(undoStackRef.current.length);
     setRedoCount(0);
+    setIsDirty(true);
   }, []);
 
   const snapshotLayer = useCallback(
@@ -802,6 +855,7 @@ export function Paint({ win }: { win: WindowState }) {
     layerCanvasesRef.current.set(id, createOffscreenCanvas(docSize.w, docSize.h));
     setLayers((prev) => [...prev, newLayer]);
     setActiveLayerId(id);
+    setIsDirty(true);
   };
 
   const duplicateLayer = () => {
@@ -826,6 +880,7 @@ export function Paint({ win }: { win: WindowState }) {
       return next;
     });
     setActiveLayerId(id);
+    setIsDirty(true);
   };
 
   const deleteLayer = (id: string) => {
@@ -841,6 +896,7 @@ export function Paint({ win }: { win: WindowState }) {
     if (activeLayerId === id) {
       setActiveLayerId(next[Math.max(0, idx - 1)].id);
     }
+    setIsDirty(true);
   };
 
   const moveLayer = (id: string, delta: number) => {
@@ -853,6 +909,7 @@ export function Paint({ win }: { win: WindowState }) {
       next.splice(target, 0, item);
       return next;
     });
+    setIsDirty(true);
   };
 
   const mergeDown = () => {
@@ -919,6 +976,7 @@ export function Paint({ win }: { win: WindowState }) {
     setUndoCount(0);
     setRedoCount(0);
     setDocSize({ w: preset.w, h: preset.h });
+    setIsDirty(true);
   };
 
   const stepZoom = (dir: 1 | -1) => {
@@ -948,27 +1006,90 @@ export function Paint({ win }: { win: WindowState }) {
     return out;
   };
 
-  const saveToVfs = async () => {
-    const out = buildExportCanvas(false);
-    const dataUrl = out.toDataURL('image/png');
-    const target =
-      filePath && filePath.toLowerCase().endsWith('.png')
-        ? filePath
-        : joinPath('/home/user/Pictures', `sketch-${Date.now().toString().slice(-5)}.png`);
-    await kernel.vfs.writeFile(target, dataUrl, { mimeType: 'image/png' });
-    setFilePath(target);
-    kernel.setWindowTitle(win.id, `${basename(target)} — Canvas Studio`);
-    kernel.notify('Artwork saved', `Stored PNG at ${target}`, 'success', 'paint');
+  const openSaveDialog = useCallback(
+    (mode: 'save' | 'close') => {
+      const isJpg = filePath ? /\.jpe?g$/i.test(filePath) : false;
+      const format: 'png' | 'jpeg' = isJpg ? 'jpeg' : 'png';
+      const defaultFolder = filePath ? dirname(filePath) : '/home/user/Pictures';
+      const defaultStem = filePath
+        ? stripImageExt(basename(filePath))
+        : `sketch-${Date.now().toString().slice(-5)}`;
+      setSaveError(null);
+      setSaveModal({
+        mode,
+        folder: defaultFolder || '/home/user/Pictures',
+        fileName: `${defaultStem}${format === 'jpeg' ? '.jpg' : '.png'}`,
+        format,
+      });
+    },
+    [filePath],
+  );
+
+  const writeCanvasToPath = useCallback(
+    async (targetPath: string, format: 'png' | 'jpeg') => {
+      const out = buildExportCanvas(format === 'jpeg');
+      const mimeType = format === 'jpeg' ? 'image/jpeg' : 'image/png';
+      const dataUrl = out.toDataURL(mimeType, 0.92);
+      await kernel.vfs.writeFile(targetPath, dataUrl, { mimeType });
+      setFilePath(targetPath);
+      setIsDirty(false);
+      kernel.notify('Artwork saved', `Stored ${format === 'jpeg' ? 'JPG' : 'PNG'} at ${targetPath}`, 'success', 'paint');
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [bgColor, docSize.h, docSize.w, ensureLayerCanvas, layers],
+  );
+
+  const handleSaveAction = useCallback(() => {
+    if (filePath && /\.(png|jpe?g)$/i.test(filePath)) {
+      const format: 'png' | 'jpeg' = /\.jpe?g$/i.test(filePath) ? 'jpeg' : 'png';
+      void writeCanvasToPath(filePath, format);
+    } else {
+      openSaveDialog('save');
+    }
+  }, [filePath, openSaveDialog, writeCanvasToPath]);
+
+  const confirmSaveModal = async () => {
+    if (!saveModal || saving) return;
+    const folderRaw = saveModal.folder.trim();
+    const folder = folderRaw.startsWith('/') ? folderRaw : joinPath('/home/user', folderRaw || 'Pictures');
+    const finalName = normalizeSaveFileName(saveModal.fileName, saveModal.format);
+    if (!finalName || finalName.startsWith('.')) {
+      setSaveError('Please enter a valid file name.');
+      return;
+    }
+    const target = joinPath(folder, finalName);
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await writeCanvasToPath(target, saveModal.format);
+      const shouldClose = saveModal.mode === 'close';
+      setSaveModal(null);
+      if (shouldClose) kernel.closeWindow(win.id);
+    } catch (err) {
+      setSaveError(err instanceof Error ? err.message : 'Failed to save file.');
+    } finally {
+      setSaving(false);
+    }
   };
 
-  const downloadImage = (format: 'png' | 'jpeg') => {
+  useEffect(() => {
+    return kernel.registerCloseGuard(win.id, () => {
+      if (!isDirtyRef.current) return true;
+      openSaveDialog('close');
+      return false;
+    });
+  }, [openSaveDialog, win.id]);
+
+  const downloadImage = (format: 'png' | 'jpeg', customStem?: string) => {
     const out = buildExportCanvas(format === 'jpeg');
     const a = document.createElement('a');
     a.href = out.toDataURL(format === 'jpeg' ? 'image/jpeg' : 'image/png', 0.92);
-    const baseName = filePath
-      ? basename(filePath).replace(/\.(svg|png|jpe?g|webp)$/i, '')
-      : 'akos-studio';
-    a.download = `${baseName}.${format === 'jpeg' ? 'jpg' : 'png'}`;
+    const stem = customStem
+      ? stripImageExt(customStem)
+      : filePath
+        ? stripImageExt(basename(filePath))
+        : 'akos-studio';
+    a.download = `${stem}.${format === 'jpeg' ? 'jpg' : 'png'}`;
     a.click();
   };
 
@@ -988,6 +1109,13 @@ export function Paint({ win }: { win: WindowState }) {
           target.tagName === 'SELECT' ||
           target.isContentEditable)
       ) {
+        return;
+      }
+
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        if (e.shiftKey) openSaveDialog('save');
+        else handleSaveAction();
         return;
       }
 
@@ -1027,7 +1155,7 @@ export function Paint({ win }: { win: WindowState }) {
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [redo, selectTool, tool, undo]);
+  }, [handleSaveAction, openSaveDialog, redo, selectTool, tool, undo]);
 
   const currentPresetValue = CANVAS_PRESETS.some((p) => p.w === docSize.w && p.h === docSize.h)
     ? `${docSize.w}x${docSize.h}`
@@ -1162,12 +1290,21 @@ export function Paint({ win }: { win: WindowState }) {
 
         <button
           type="button"
-          className="tool-btn tool-btn--primary"
-          onClick={() => void saveToVfs()}
-          title="Save PNG to /home/user/Pictures"
+          className={`tool-btn ${isDirty ? 'tool-btn--primary' : ''}`}
+          onClick={handleSaveAction}
+          title={filePath ? `Save to ${filePath} (Ctrl+S)` : 'Save to AKOS… (Ctrl+S)'}
         >
           <Save size={13} />
-          <span>Save PNG</span>
+          <span>{isDirty ? 'Save •' : 'Save'}</span>
+        </button>
+        <button
+          type="button"
+          className="paint__icon-btn"
+          onClick={() => openSaveDialog('save')}
+          title="Save As… choose folder & filename (Ctrl+Shift+S)"
+          aria-label="Save As"
+        >
+          <FolderOpen size={14} />
         </button>
         <button
           type="button"
@@ -1492,7 +1629,12 @@ export function Paint({ win }: { win: WindowState }) {
                       bgColor === bg.value ? 'active' : ''
                     }`}
                     style={bg.value === 'transparent' ? undefined : { background: bg.value }}
-                    onClick={() => setBgColor(bg.value)}
+                    onClick={() => {
+                      if (bgColor !== bg.value) {
+                        setBgColor(bg.value);
+                        setIsDirty(true);
+                      }
+                    }}
                     title={bg.label}
                     aria-label={`Background ${bg.label}`}
                   />
@@ -1500,7 +1642,10 @@ export function Paint({ win }: { win: WindowState }) {
                 <input
                   type="color"
                   value={bgColor === 'transparent' ? '#0f172a' : bgColor}
-                  onChange={(e) => setBgColor(e.target.value)}
+                  onChange={(e) => {
+                    setBgColor(e.target.value);
+                    setIsDirty(true);
+                  }}
                   className="paint__color-picker"
                   aria-label="Custom background color"
                   title="Custom background"
@@ -1563,6 +1708,7 @@ export function Paint({ win }: { win: WindowState }) {
                           setLayers((prev) =>
                             prev.map((l) => (l.id === layer.id ? { ...l, visible: !l.visible } : l)),
                           );
+                          setIsDirty(true);
                         }}
                         title={layer.visible ? 'Hide layer' : 'Show layer'}
                         aria-label={layer.visible ? 'Hide layer' : 'Show layer'}
@@ -1580,10 +1726,11 @@ export function Paint({ win }: { win: WindowState }) {
                           onClick={(e) => e.stopPropagation()}
                           onBlur={() => {
                             const name = renameText.trim();
-                            if (name) {
+                            if (name && name !== layer.name) {
                               setLayers((prev) =>
                                 prev.map((l) => (l.id === layer.id ? { ...l, name } : l)),
                               );
+                              setIsDirty(true);
                             }
                             setRenamingLayerId(null);
                           }}
@@ -1660,6 +1807,7 @@ export function Paint({ win }: { win: WindowState }) {
                       setLayers((prev) =>
                         prev.map((l) => (l.id === activeLayer.id ? { ...l, opacity: op } : l)),
                       );
+                      setIsDirty(true);
                     }}
                     aria-label="Active layer opacity"
                   />
@@ -1682,7 +1830,7 @@ export function Paint({ win }: { win: WindowState }) {
         <span>{zoomMode === 'fit' ? `Fit (${zoomPercent}%)` : `${zoomPercent}%`}</span>
       </footer>
 
-      {tool === 'eraser' && reticle.visible && (
+      {tool === 'eraser' && reticle.visible && !saveModal && (
         <div
           className={`paint__eraser-cursor ${eraserShape === 'square' ? 'is-square' : ''}`}
           style={{
@@ -1695,6 +1843,176 @@ export function Paint({ win }: { win: WindowState }) {
           <span className="paint__eraser-badge">{eraserSize}px</span>
         </div>
       )}
+
+      {saveModal &&
+        createPortal(
+          <div
+            className="modal-backdrop"
+            onPointerDown={() => {
+              if (!saving) setSaveModal(null);
+            }}
+          >
+            <div
+              className="akos-modal paint-save-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label={
+                saveModal.mode === 'close' ? 'Save changes before closing' : 'Save artwork'
+              }
+              onPointerDown={(e) => e.stopPropagation()}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && !saving) setSaveModal(null);
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void confirmSaveModal();
+                }
+              }}
+            >
+              <div className="akos-modal__head">
+                <div>
+                  <h3>
+                    {saveModal.mode === 'close'
+                      ? 'Save changes before closing?'
+                      : 'Save artwork'}
+                  </h3>
+                  <p>
+                    {saveModal.mode === 'close'
+                      ? 'Your canvas has unsaved changes. Pick a folder inside AKOS, download to your PC, or discard.'
+                      : 'Choose the AKOS folder, file name, and format for this image.'}
+                  </p>
+                </div>
+              </div>
+
+              <div className="paint-save-modal__body">
+                <div className="paint-save-modal__field">
+                  <span className="paint-save-modal__label">Folder</span>
+                  <div className="paint-save-modal__presets">
+                    {SAVE_FOLDER_PRESETS.map((preset) => (
+                      <button
+                        key={preset.path}
+                        type="button"
+                        className={`paint__chip ${saveModal.folder === preset.path ? 'active' : ''}`}
+                        onClick={() => setSaveModal({ ...saveModal, folder: preset.path })}
+                      >
+                        {preset.label}
+                      </button>
+                    ))}
+                  </div>
+                  <input
+                    type="text"
+                    className="akos-modal__input paint-save-modal__input"
+                    value={saveModal.folder}
+                    onChange={(e) => setSaveModal({ ...saveModal, folder: e.target.value })}
+                    aria-label="Save folder path"
+                    placeholder="/home/user/Pictures"
+                  />
+                </div>
+
+                <div className="paint-save-modal__row">
+                  <label className="paint-save-modal__field paint-save-modal__grow">
+                    <span className="paint-save-modal__label">File name</span>
+                    <input
+                      type="text"
+                      autoFocus
+                      className="akos-modal__input paint-save-modal__input"
+                      value={saveModal.fileName}
+                      onFocus={(e) => {
+                        const dot = e.currentTarget.value.lastIndexOf('.');
+                        if (dot > 0) e.currentTarget.setSelectionRange(0, dot);
+                      }}
+                      onChange={(e) => setSaveModal({ ...saveModal, fileName: e.target.value })}
+                      aria-label="File name"
+                      placeholder="sketch.png"
+                    />
+                  </label>
+                  <div className="paint-save-modal__field">
+                    <span className="paint-save-modal__label">Format</span>
+                    <div className="paint__toggle-row paint-save-modal__fmt">
+                      {(['png', 'jpeg'] as const).map((fmt) => (
+                        <button
+                          key={fmt}
+                          type="button"
+                          className={`paint__seg-btn ${saveModal.format === fmt ? 'active' : ''}`}
+                          onClick={() => {
+                            const stem = stripImageExt(saveModal.fileName);
+                            setSaveModal({
+                              ...saveModal,
+                              format: fmt,
+                              fileName: `${stem}.${fmt === 'jpeg' ? 'jpg' : 'png'}`,
+                            });
+                          }}
+                        >
+                          {fmt === 'jpeg' ? 'JPG' : 'PNG'}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="paint-save-modal__preview" title="Destination path inside AKOS">
+                  {joinPath(
+                    saveModal.folder.trim().startsWith('/')
+                      ? saveModal.folder.trim()
+                      : joinPath('/home/user', saveModal.folder.trim() || 'Pictures'),
+                    normalizeSaveFileName(saveModal.fileName, saveModal.format),
+                  )}
+                </div>
+
+                {saveError && <div className="paint-save-modal__error">{saveError}</div>}
+              </div>
+
+              <div className="akos-modal__actions paint-save-modal__actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => {
+                    downloadImage(saveModal.format, saveModal.fileName);
+                  }}
+                >
+                  <Download size={13} />
+                  <span>Download</span>
+                </button>
+                <div className="explorer__spacer" />
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => setSaveModal(null)}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
+                {saveModal.mode === 'close' && (
+                  <button
+                    type="button"
+                    className="btn btn--danger"
+                    onClick={() => {
+                      setSaveModal(null);
+                      setIsDirty(false);
+                      isDirtyRef.current = false;
+                      kernel.closeWindow(win.id);
+                    }}
+                    disabled={saving}
+                  >
+                    Don&apos;t Save
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => void confirmSaveModal()}
+                  disabled={saving}
+                >
+                  {saving
+                    ? 'Saving…'
+                    : saveModal.mode === 'close'
+                      ? 'Save & Close'
+                      : 'Save'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }

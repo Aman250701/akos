@@ -164,7 +164,7 @@ export const Dock = memo(function Dock({
               danger: true,
               dividerBefore: true,
               onSelect: () => {
-                for (const w of appWins) kernel.closeWindow(w.id);
+                for (const w of appWins) kernel.requestCloseWindow(w.id);
               },
             },
           ]

@@ -88,6 +88,7 @@ export class AkosKernel {
   private bootStarted = false;
   private undoStack: UndoEntry[] = [];
   private showDesktopSavedIds: string[] = [];
+  private closeGuards = new Map<string, () => boolean>();
 
   private state: KernelState = {
     booted: false,
@@ -495,9 +496,28 @@ export class AkosKernel {
     if (next) this.focusWindow(next.id);
   };
 
+  registerCloseGuard = (windowId: string, guard: () => boolean): (() => void) => {
+    this.closeGuards.set(windowId, guard);
+    return () => {
+      if (this.closeGuards.get(windowId) === guard) {
+        this.closeGuards.delete(windowId);
+      }
+    };
+  };
+
+  requestCloseWindow = (windowId: string): void => {
+    const guard = this.closeGuards.get(windowId);
+    if (guard && guard() === false) {
+      this.focusWindow(windowId);
+      return;
+    }
+    this.closeWindow(windowId);
+  };
+
   closeWindow = (windowId: string): void => {
     const win = this.state.windows.find((w) => w.id === windowId);
     if (!win) return;
+    this.closeGuards.delete(windowId);
     this.procs.terminate(win.pid);
     const remaining = this.state.windows.filter((w) => w.id !== windowId);
     const nextActive =
