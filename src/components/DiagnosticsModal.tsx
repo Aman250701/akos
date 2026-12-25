@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Copy, X } from 'lucide-react';
+import { getDiagnosticEvents, clearDiagnosticEvents } from '../kernel/diagnosticsLog';
 import { kernel } from '../kernel/kernel';
 import { getLocalMountInfo, isLocalMountSupported } from '../kernel/localMount';
 import { readStorageStats, type StorageStats } from '../kernel/systemInfo';
@@ -47,6 +48,7 @@ export function DiagnosticsModal({ onClose }: DiagnosticsModalProps) {
   const localMount = getLocalMountInfo();
   const coi = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated;
   const sab = typeof SharedArrayBuffer !== 'undefined';
+  const recentErrors = getDiagnosticEvents();
 
   const reportObj = {
     app: 'AKOS 0.1.0',
@@ -81,6 +83,7 @@ export function DiagnosticsModal({ onClose }: DiagnosticsModalProps) {
       syncError: vm.syncError,
       error: vm.error,
     },
+    recentErrors,
   };
 
   const reportJson = JSON.stringify(reportObj, null, 2);
@@ -134,6 +137,30 @@ export function DiagnosticsModal({ onClose }: DiagnosticsModalProps) {
             </div>
           ))}
         </div>
+
+        {recentErrors.length > 0 && (
+          <div className="diag-grid" aria-label="Recent diagnostic warnings">
+            <div className="diag-row">
+              <span className="strong">Recent Warnings ({recentErrors.length})</span>
+              <button
+                type="button"
+                className="cc-clear-btn"
+                onClick={() => {
+                  clearDiagnosticEvents();
+                  onClose();
+                }}
+              >
+                Clear
+              </button>
+            </div>
+            {recentErrors.slice(0, 6).map((evt, idx) => (
+              <div key={`${evt.ts}-${idx}`} className="diag-row">
+                <span className="muted mono">{evt.scope}</span>
+                <span className="mono">{evt.message}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="akos-modal__actions">
           <button type="button" className="btn btn--ghost" onClick={onClose}>

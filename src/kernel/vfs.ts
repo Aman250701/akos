@@ -1,3 +1,4 @@
+import { logDiagnostic } from './diagnosticsLog';
 import type { TypedEventBus } from './eventBus';
 import type { KernelEventMap, MountEntry, VfsNode, VfsNodeType } from './types';
 
@@ -361,7 +362,8 @@ export class VirtualFileSystem {
         this.seedDefaults();
         await this.persistAll();
       }
-    } catch {
+    } catch (err) {
+      logDiagnostic('vfs:init', err);
       this.driver = 'memory';
       this.seedDefaults();
     }
@@ -1094,7 +1096,8 @@ two-way with /mnt/home/user inside Linux (and symlinks under ~/ on boot).
       if (!this.exists(TRASH_MANIFEST_PATH)) return {};
       const parsed = JSON.parse(this.readFile(TRASH_MANIFEST_PATH)) as TrashManifest;
       return parsed && typeof parsed === 'object' ? parsed : {};
-    } catch {
+    } catch (err) {
+      logDiagnostic('vfs:trashManifest', err);
       return {};
     }
   }

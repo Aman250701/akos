@@ -1,3 +1,4 @@
+import { logDiagnostic } from './diagnosticsLog';
 import { openIdbCached } from './idb';
 
 export interface FileRevision {
@@ -32,7 +33,8 @@ export async function listFileRevisions(filePath: string): Promise<FileRevision[
       req.onerror = () => reject(req.error);
     });
     return list.sort((a, b) => b.savedAt - a.savedAt);
-  } catch {
+  } catch (err) {
+    logDiagnostic('revisions:list', err);
     return [];
   }
 }
@@ -62,8 +64,8 @@ export async function saveFileRevision(filePath: string, content: string): Promi
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch {
-    // Ignore storage failures
+  } catch (err) {
+    logDiagnostic('revisions:save', err);
   }
 }
 
@@ -86,8 +88,8 @@ export async function renameFileRevisions(oldPath: string, newPath: string): Pro
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch {
-    // Ignore storage failures
+  } catch (err) {
+    logDiagnostic('revisions:rename', err);
   }
 }
 
@@ -100,7 +102,7 @@ export async function clearAllRevisions(): Promise<void> {
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
-  } catch {
-    // Ignore storage failures
+  } catch (err) {
+    logDiagnostic('revisions:clear', err);
   }
 }

@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { computeLineDiff } from '../../apps/editor/diff';
+import { clearDiagnosticEvents, getDiagnosticEvents, logDiagnostic } from '../diagnosticsLog';
 import { TypedEventBus } from '../eventBus';
 import {
   DESKTOP_DOCK_SAFE_BOTTOM,
@@ -98,5 +100,18 @@ describe('systemInfo and plugin safety', () => {
     // Explicit wallpaper choice is always preserved
     const explicit = mergeSettingsPatch(DEFAULT_SETTINGS, { theme: 'light', wallpaper: 'ocean' });
     expect(explicit.wallpaper).toBe('ocean');
+  });
+
+  it('computes compact line diffs and logs diagnostics safely', () => {
+    const diff = computeLineDiff('a\nb\nc', 'a\nb2\nc\nd');
+    expect(diff.some((l) => l.kind === 'del' && l.text === 'b')).toBe(true);
+    expect(diff.some((l) => l.kind === 'add' && l.text === 'b2')).toBe(true);
+    expect(diff.some((l) => l.kind === 'add' && l.text === 'd')).toBe(true);
+
+    clearDiagnosticEvents();
+    logDiagnostic('test:scope', new Error('boom'));
+    expect(getDiagnosticEvents()[0]?.scope).toBe('test:scope');
+    expect(getDiagnosticEvents()[0]?.message).toBe('boom');
+    clearDiagnosticEvents();
   });
 });

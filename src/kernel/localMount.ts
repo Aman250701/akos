@@ -1,3 +1,4 @@
+import { logDiagnostic } from './diagnosticsLog';
 import { openIdbCached } from './idb';
 import type { VfsNode } from './types';
 import { downloadBlob, guessMimeType } from './vfs';
@@ -91,7 +92,8 @@ async function loadSavedRootHandle(): Promise<LocalDirHandle | null> {
       req.onerror = () => reject(req.error);
     });
     return handle;
-  } catch {
+  } catch (err) {
+    logDiagnostic('localMount:loadHandle', err);
     return null;
   }
 }
