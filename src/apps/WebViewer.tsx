@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { MarkdownPreview } from './editor/MarkdownPreview';
 import { kernel } from '../kernel/kernel';
+import { bundleHtmlProject } from '../kernel/projectPreview';
 import type { WindowState } from '../kernel/types';
 import {
   NEWTAB_URL,
@@ -85,6 +86,12 @@ export function WebViewer({ win, vfsVersion }: WebViewerProps) {
   const [bmLabel, setBmLabel] = useState('');
   const [bmUrl, setBmUrl] = useState('');
   const [pdfUrl, setPdfUrl] = useState<string | null>(null);
+  const [bundledHtml, setBundledHtml] = useState<{
+    path: string;
+    html: string;
+    inlinedCount: number;
+    version: number;
+  } | null>(null);
   const [iframeNoticeDismissed, setIframeNoticeDismissed] = useState(false);
   const [loadingFrame, setLoadingFrame] = useState(false);
   const [newTabQuery, setNewTabQuery] = useState('');
@@ -98,6 +105,7 @@ export function WebViewer({ win, vfsVersion }: WebViewerProps) {
   const isVfs = current.startsWith('vfs://');
   const vfsPath = isVfs ? current.slice('vfs://'.length) : '';
   const isPdf = isVfs && /\.pdf$/i.test(vfsPath);
+  const isHtmlVfs = isVfs && /\.html?$/i.test(vfsPath);
   const isSafeHttp = !isVfs && !isNewTab && /^https?:\/\//i.test(current);
   const isBookmarked = bookmarks.some((b) => b.target === current);
 
@@ -120,6 +128,44 @@ export function WebViewer({ win, vfsVersion }: WebViewerProps) {
       return { error: err instanceof Error ? err.message : String(err) };
     }
   }, [isPdf, isVfs, vfsPath, vfsVersion]);
+
+  // Bundle local HTML projects (inline relative CSS, JS, and images) with live reload on VFS save
+  useEffect(() => {
+    if (!isHtmlVfs) {
+      setBundledHtml(null);
+      return;
+    }
+    let cancelled = false;
+    void bundleHtmlProject(
+      vfsPath,
+      (p) => {
+        try {
+          return kernel.vfs.exists(p) ? kernel.vfs.readFile(p) : null;
+        } catch {
+          return null;
+        }
+      },
+      async (p) => {
+        try {
+          return kernel.vfs.exists(p) ? await kernel.vfs.readDataUrl(p) : null;
+        } catch {
+          return null;
+        }
+      },
+    ).then((res) => {
+      if (!cancelled) {
+        setBundledHtml({
+          path: vfsPath,
+          html: res.html,
+          inlinedCount: res.inlinedCount,
+          version: vfsVersion,
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isHtmlVfs, vfsPath, vfsVersion, activeTab.reloadKey]);
 
   // Load PDF data URL asynchronously when opening a local .pdf
   useEffect(() => {
@@ -443,6 +489,20 @@ export function WebViewer({ win, vfsVersion }: WebViewerProps) {
           )}
         </form>
 
+        {isHtmlVfs && (
+          <span
+            className="pill pill--ok"
+            title={
+              bundledHtml && bundledHtml.inlinedCount > 0
+                ? `Live project preview — inlined ${bundledHtml.inlinedCount} relative asset${bundledHtml.inlinedCount === 1 ? '' : 's'} (auto-reloads on save)`
+                : 'Live HTML preview (auto-reloads on save)'
+            }
+          >
+            {bundledHtml && bundledHtml.inlinedCount > 0
+              ? `Live · ${bundledHtml.inlinedCount}`
+              : 'Live'}
+          </span>
+        )}
         {isSafeHttp && (
           <a
             href={current}
@@ -670,11 +730,13 @@ export function WebViewer({ win, vfsVersion }: WebViewerProps) {
             <div className="explorer__empty">{vfsContent.error}</div>
           ) : vfsContent?.isHtml ? (
             <iframe
-              key={`${current}-${activeTab.reloadKey}`}
+              key={`${current}-${activeTab.reloadKey}-${bundledHtml?.version ?? 0}`}
               title={vfsPath}
               className="web-viewer__frame"
               sandbox="allow-scripts allow-forms"
-              srcDoc={vfsContent.text}
+              srcDoc={
+                bundledHtml && bundledHtml.path === vfsPath ? bundledHtml.html : vfsContent.text
+              }
             />
           ) : vfsContent?.isMd ? (
             <div className="web-viewer__md">

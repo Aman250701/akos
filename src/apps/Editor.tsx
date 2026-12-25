@@ -9,6 +9,7 @@ import {
   FilePlus2,
   FolderOpen,
   FolderPlus,
+  Globe,
   Hash,
   History,
   PanelLeft,
@@ -883,15 +884,30 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           </button>
         )}
         {activeTab?.filePath && !isLocalPath(activeTab.filePath) && /\.html?$/i.test(activeTab.filePath) && (
-          <button
-            type="button"
-            className="tool-btn"
-            onClick={() => kernel.openApp('playground', { filePath: activeTab.filePath! })}
-            title="Preview this HTML file inside Web Playground"
-          >
-            <Code2 size={13} />
-            <span>Playground</span>
-          </button>
+          <>
+            <button
+              type="button"
+              className="tool-btn tool-btn--primary"
+              onClick={() => {
+                void saveTab().then(() => {
+                  kernel.openApp('browser', { filePath: activeTab.filePath! });
+                });
+              }}
+              title="Live multi-file preview in AKOS Browser (bundles relative CSS/JS/images & auto-reloads on save)"
+            >
+              <Globe size={13} />
+              <span>Preview</span>
+            </button>
+            <button
+              type="button"
+              className="tool-btn"
+              onClick={() => kernel.openApp('playground', { filePath: activeTab.filePath! })}
+              title="Preview this HTML file inside Web Playground"
+            >
+              <Code2 size={13} />
+              <span>Playground</span>
+            </button>
+          </>
         )}
         <button
           type="button"
