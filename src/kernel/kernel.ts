@@ -1125,6 +1125,8 @@ export class AkosKernel {
         'akos_starred_paths_v1',
         'akos_onboarding_dismissed_v1',
         'akos_sticky_notes_v1',
+        'akos_browser_bookmarks_v1',
+        'akos_browser_history_v1',
         RECENT_APPS_KEY,
       ]) {
         localStorage.removeItem(key);
