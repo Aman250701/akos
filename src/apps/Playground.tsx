@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { FolderPlus, Monitor, Play, Save, Smartphone, Trash2 } from 'lucide-react';
+import { Download, FolderPlus, Monitor, Play, Save, Smartphone, Trash2 } from 'lucide-react';
 import { CodeMirrorEditor } from '../components/CodeMirrorEditor';
+import { buildStandaloneHtmlDoc } from '../kernel/htmlExport';
 import { kernel } from '../kernel/kernel';
 import type { WindowState } from '../kernel/types';
-import { dirname, joinPath } from '../kernel/vfs';
+import { dirname, downloadBlob, joinPath } from '../kernel/vfs';
 
 interface PlaygroundProps {
   win: WindowState;
@@ -341,6 +342,21 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
         <button type="button" className="tool-btn tool-btn--run" onClick={runNow}>
           <Play size={13} />
           <span>Run</span>
+        </button>
+
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => {
+            const name = projectDir.split('/').pop() || 'playground';
+            const doc = buildStandaloneHtmlDoc({ title: name, bodyHtml: html, css, js });
+            downloadBlob(new Blob([doc], { type: 'text/html;charset=utf-8' }), `${name}.html`);
+            kernel.notify('Exported HTML', `Downloaded standalone ${name}.html.`, 'success', 'playground');
+          }}
+          title="Export as a single self-contained .html file"
+        >
+          <Download size={13} />
+          <span>Export HTML</span>
         </button>
 
         <label className="pg-autorun">

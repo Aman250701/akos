@@ -195,7 +195,11 @@ export function App() {
       } else if (allowAltSpace && e.altKey && e.code === 'Space') {
         e.preventDefault();
         setLauncherOpen((v) => !v);
-      } else if (e.ctrlKey && e.altKey && e.key.toLowerCase() === 't') {
+      } else if (
+        e.ctrlKey &&
+        e.altKey &&
+        e.key.toLowerCase() === (cur.settings.customShortcuts?.terminal ?? 't').toLowerCase()
+      ) {
         e.preventDefault();
         kernel.openApp('terminal');
       } else if (e.ctrlKey && e.altKey && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {

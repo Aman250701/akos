@@ -52,6 +52,30 @@ test('boots desktop, toggles light theme with Daylight Mist, and exercises core 
   await page.getByRole('button', { name: 'Close Quick Shell' }).click();
   await expect(page.getByRole('button', { name: 'Open Quick Shell' })).toBeVisible();
 
+  // Compare Files (Diff) modal & Clock app via Launcher
+  await page.getByRole('button', { name: 'Search apps and files' }).click();
+  const launcher = page.getByRole('dialog', { name: 'AKOS Launcher' });
+  await launcher.locator('input').fill('> Compare');
+  await launcher.getByRole('option', { name: /Compare Files/i }).click();
+  await expect(page.getByRole('dialog', { name: 'Compare files' })).toBeVisible();
+  await page.getByRole('button', { name: 'Close diff tool' }).click();
+
+  await page.getByRole('button', { name: 'Search apps and files' }).click();
+  await launcher.locator('input').fill('Clock');
+  await launcher.getByRole('option', { name: /Clock & Timer/i }).click();
+  await expect(page.getByRole('tab', { name: 'Pomodoro' })).toBeVisible();
+
+  // Show Desktop minimize / restore check
+  await page.getByRole('button', { name: 'Show desktop' }).click();
+  await expect(page.locator('.window')).toHaveCount(0);
+  await page.getByRole('button', { name: 'Show desktop' }).click();
+  await expect(page.locator('.window').first()).toBeVisible();
+
+  // Tablet viewport layout check (768x1024)
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await expect(page.locator('.top-bar')).toBeVisible();
+  await expect(page.locator('.dock')).toBeVisible();
+
   // Mobile viewport shell check (allow 140ms open scale animation to finish)
   await page.setViewportSize({ width: 390, height: 844 });
   await expect

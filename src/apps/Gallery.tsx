@@ -9,7 +9,10 @@ import {
   Music2,
   Palette,
   Pause,
+  PictureInPicture2,
   Play,
+  Repeat,
+  Shuffle,
   Trash2,
   Upload,
   ZoomIn,
@@ -68,7 +71,10 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
   const [activePath, setActivePath] = useState<string | null>(win.launchArgs?.filePath ?? null);
   const [zoom, setZoom] = useState(1);
   const [slideshow, setSlideshow] = useState(false);
+  const [shuffle, setShuffle] = useState(false);
+  const [repeatAll, setRepeatAll] = useState(true);
   const [mediaError, setMediaError] = useState<string | null>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
   const [localBlob, setLocalBlob] = useState<{
     path: string;
     url: string;
@@ -385,7 +391,45 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
                         src={activeMediaSrc}
                         className="gallery__audio"
                         onError={() => setMediaError('Unsupported audio format')}
+                        onEnded={() => {
+                          const audioItems = items.filter((n) => isAudioFile(n.path));
+                          if (audioItems.length === 0) return;
+                          if (shuffle && audioItems.length > 1) {
+                            const others = audioItems.filter((n) => n.path !== displayPath);
+                            const pick = others[Math.floor(Math.random() * others.length)];
+                            if (pick) setActivePath(pick.path);
+                            return;
+                          }
+                          const curIdx = audioItems.findIndex((n) => n.path === displayPath);
+                          if (curIdx >= 0 && (curIdx < audioItems.length - 1 || repeatAll)) {
+                            setActivePath(audioItems[(curIdx + 1) % audioItems.length].path);
+                          }
+                        }}
                       />
+                      {!activeIsLocal && (
+                        <div style={{ display: 'flex', gap: 6, marginTop: 6 }}>
+                          <button
+                            type="button"
+                            className={`tool-btn ${shuffle ? 'tool-btn--active' : ''}`}
+                            onClick={() => setShuffle((v) => !v)}
+                            aria-pressed={shuffle}
+                            title="Shuffle audio queue"
+                          >
+                            <Shuffle size={12} />
+                            <span>Shuffle</span>
+                          </button>
+                          <button
+                            type="button"
+                            className={`tool-btn ${repeatAll ? 'tool-btn--active' : ''}`}
+                            onClick={() => setRepeatAll((v) => !v)}
+                            aria-pressed={repeatAll}
+                            title="Repeat playlist"
+                          >
+                            <Repeat size={12} />
+                            <span>Repeat</span>
+                          </button>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <div className="explorer__empty">Loading audio…</div>
@@ -393,13 +437,35 @@ export function Gallery({ win, vfsVersion }: GalleryProps) {
                 )}
                 {isVideoFile(displayPath) && (
                   activeMediaSrc ? (
-                    <video
-                      controls
-                      autoPlay
-                      src={activeMediaSrc}
-                      className="gallery__video"
-                      onError={() => setMediaError('Unsupported video format')}
-                    />
+                    <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 8, width: '100%' }}>
+                      <video
+                        ref={videoRef}
+                        controls
+                        autoPlay
+                        src={activeMediaSrc}
+                        className="gallery__video"
+                        onError={() => setMediaError('Unsupported video format')}
+                      />
+                      {typeof document !== 'undefined' && document.pictureInPictureEnabled && (
+                        <button
+                          type="button"
+                          className="tool-btn"
+                          onClick={() => {
+                            const v = videoRef.current;
+                            if (!v) return;
+                            void (document.pictureInPictureElement
+                              ? document.exitPictureInPicture()
+                              : v.requestPictureInPicture()
+                            ).catch(() => {
+                              kernel.notify('PiP unavailable', 'Could not enter Picture-in-Picture.', 'info', 'gallery');
+                            });
+                          }}
+                        >
+                          <PictureInPicture2 size={13} />
+                          <span>Picture-in-Picture</span>
+                        </button>
+                      )}
+                    </div>
                   ) : (
                     <div className="explorer__empty">Loading video…</div>
                   )

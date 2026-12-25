@@ -21,7 +21,7 @@ import { analyzeVfsStorage } from '../kernel/storageAnalyzer';
 import { readStorageStats } from '../kernel/systemInfo';
 import { ACCENTS, WALLPAPERS } from '../kernel/theme';
 import type { AccentId, OsSettings, WallpaperId } from '../kernel/types';
-import { formatBytes, importHostFilesToVfs, joinPath, type VfsSnapshot } from '../kernel/vfs';
+import { downloadBlob, formatBytes, importHostFilesToVfs, joinPath, type VfsSnapshot } from '../kernel/vfs';
 import {
   clearCachedSnapshot,
   getSnapshotCacheInfo,
@@ -537,9 +537,85 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
               </button>
             </div>
 
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Terminal Shortcut Key</div>
+                <div className="setting-row__desc">
+                  Choose the letter paired with <code>Ctrl + Alt</code> to open Terminal.
+                </div>
+              </div>
+              <select
+                className="linux-select"
+                style={{ maxWidth: 96 }}
+                value={settings.customShortcuts?.terminal ?? 't'}
+                onChange={(e) =>
+                  void kernel.updateSettings({
+                    customShortcuts: {
+                      ...settings.customShortcuts,
+                      terminal: e.target.value,
+                    },
+                  })
+                }
+                aria-label="Terminal shortcut key"
+              >
+                <option value="t">T</option>
+                <option value="j">J</option>
+                <option value="x">X</option>
+              </select>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Export / Import Settings</div>
+                <div className="setting-row__desc">
+                  Save or restore your theme, wallpaper, shortcuts, and preferences as JSON.
+                </div>
+              </div>
+              <div style={{ display: 'inline-flex', gap: 6 }}>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => {
+                    downloadBlob(
+                      new Blob([JSON.stringify(settings, null, 2)], { type: 'application/json' }),
+                      'akos-settings.json',
+                    );
+                    kernel.notify('Settings exported', 'Downloaded akos-settings.json.', 'success', 'settings');
+                  }}
+                >
+                  <Download size={13} />
+                  <span>Export</span>
+                </button>
+                <label className="btn btn--ghost" style={{ cursor: 'pointer' }}>
+                  <Upload size={13} />
+                  <span>Import</span>
+                  <input
+                    type="file"
+                    accept="application/json"
+                    hidden
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) {
+                        void f.text().then((txt) => {
+                          try {
+                            const patch = JSON.parse(txt) as Partial<OsSettings>;
+                            void kernel.updateSettings(patch);
+                            kernel.notify('Settings imported', 'Applied preferences from JSON.', 'success', 'settings');
+                          } catch {
+                            kernel.notify('Invalid JSON', 'Could not parse settings file.', 'error', 'settings');
+                          }
+                        });
+                      }
+                      e.target.value = '';
+                    }}
+                  />
+                </label>
+              </div>
+            </div>
+
             <div className="info-grid">
               {[
-                ['Open Terminal', 'Ctrl + Alt + T'],
+                ['Open Terminal', `Ctrl + Alt + ${(settings.customShortcuts?.terminal ?? 't').toUpperCase()}`],
                 ['Switch Workspace', 'Ctrl + Alt + ← / →'],
                 ['Window Switcher', 'Alt + Tab'],
                 ['Snap / Max / Min', 'Alt + ← / → / ↑ / ↓'],

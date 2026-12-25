@@ -27,6 +27,7 @@ import { DiffModal } from '../components/DiffModal';
 import { computeLineDiff } from './editor/diff';
 import { EditorTreeBranch } from './editor/EditorTreeBranch';
 import { MarkdownPreview } from './editor/MarkdownPreview';
+import { markdownToStandaloneHtml } from '../kernel/htmlExport';
 import { kernel } from '../kernel/kernel';
 import {
   basenameLocalPath,
@@ -811,6 +812,20 @@ export function Editor({ win, vfsVersion }: EditorProps) {
             <span>Playground</span>
           </button>
         )}
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => {
+            const base = activeName.replace(/\.[^.]+$/, '') || 'note';
+            const htmlDoc = markdownToStandaloneHtml(base, content);
+            downloadBlob(new Blob([htmlDoc], { type: 'text/html;charset=utf-8' }), `${base}.html`);
+            kernel.notify('Exported HTML', `Downloaded ${base}.html.`, 'success', 'editor');
+          }}
+          title="Export this note as a standalone offline .html page"
+        >
+          <Download size={13} />
+          <span>HTML</span>
+        </button>
         <button
           type="button"
           className="tool-btn"
