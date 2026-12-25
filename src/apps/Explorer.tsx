@@ -17,6 +17,7 @@ import {
   LayoutGrid,
   List,
   Monitor,
+  PanelRight,
   RefreshCw,
   RotateCcw,
   Search,
@@ -26,8 +27,10 @@ import {
   Upload,
   X,
 } from 'lucide-react';
+import { ArchiveModal } from '../components/ArchiveModal';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { ContextMenu } from '../components/ContextMenu';
+import { ExplorerPreviewPane } from '../components/ExplorerPreviewPane';
 import { FileTypeIcon } from '../components/AppIcon';
 import { isAudioFile, isImageFile, isPdfFile, isVideoFile } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
@@ -98,6 +101,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
   const [dropTargetDir, setDropTargetDir] = useState<string | null>(null);
   const [confirmEmptyTrash, setConfirmEmptyTrash] = useState(false);
   const [confirmLocalDelete, setConfirmLocalDelete] = useState<string[] | null>(null);
+  const [showPreview, setShowPreview] = useState(false);
+  const [archiveNode, setArchiveNode] = useState<VfsNode | null>(null);
   const [localMount, setLocalMount] = useState<LocalMountInfo | null>(() => getLocalMountInfo());
   const [pendingLocalName, setPendingLocalName] = useState<string | null>(() =>
     getPendingLocalFolderName(),
@@ -449,6 +454,8 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       } else {
         kernel.openApp('editor', { filePath: node.path });
       }
+    } else if (/\.zip$/i.test(node.name)) {
+      setArchiveNode(node);
     } else {
       kernel.openPath(node.path);
     }
@@ -569,6 +576,24 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
       { id: 'open', label: 'Open', onSelect: () => openNode(node) },
       ...(node.type === 'file'
         ? [
+            ...(/\.zip$/i.test(node.name)
+              ? [
+                  {
+                    id: 'inspect-zip',
+                    label: 'Inspect / Extract ZIP',
+                    onSelect: () => setArchiveNode(node),
+                  },
+                ]
+              : []),
+            ...(/\.html?$/i.test(node.name)
+              ? [
+                  {
+                    id: 'open-playground',
+                    label: 'Open in Playground',
+                    onSelect: () => kernel.openApp('playground', { filePath: node.path }),
+                  },
+                ]
+              : []),
             {
               id: 'download',
               label: 'Download to PC',
@@ -1027,6 +1052,16 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
               <List size={14} />
             </button>
           </div>
+          <button
+            type="button"
+            className={`icon-btn ${showPreview ? 'icon-btn--active' : ''}`}
+            onClick={() => setShowPreview((p) => !p)}
+            title="Toggle preview pane"
+            aria-label="Toggle preview pane"
+            aria-pressed={showPreview}
+          >
+            <PanelRight size={14} />
+          </button>
           <input
             ref={fileInputRef}
             type="file"
@@ -1218,6 +1253,15 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         </footer>
       </div>
 
+      {showPreview && (
+        <ExplorerPreviewPane
+          nodes={selectedNodes}
+          onClose={() => setShowPreview(false)}
+          onOpen={openNode}
+          onInspectZip={(n) => setArchiveNode(n)}
+        />
+      )}
+
       {confirmEmptyTrash && (
         <ConfirmModal
           title="Empty Recycle Bin?"
@@ -1242,6 +1286,14 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
             setConfirmLocalDelete(null);
             void confirmDeleteLocal(targets);
           }}
+        />
+      )}
+
+      {archiveNode && (
+        <ArchiveModal
+          node={archiveNode}
+          onClose={() => setArchiveNode(null)}
+          onExtracted={(targetDir) => navigate(targetDir)}
         />
       )}
 

@@ -3,7 +3,7 @@ import { FolderPlus, Monitor, Play, Save, Smartphone, Trash2 } from 'lucide-reac
 import { CodeMirrorEditor } from '../components/CodeMirrorEditor';
 import { kernel } from '../kernel/kernel';
 import type { WindowState } from '../kernel/types';
-import { joinPath } from '../kernel/vfs';
+import { dirname, joinPath } from '../kernel/vfs';
 
 interface PlaygroundProps {
   win: WindowState;
@@ -190,6 +190,25 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
   };
 
   useEffect(() => {
+    const filePath = win.launchArgs?.filePath;
+    if (filePath && kernel.vfs.exists(filePath)) {
+      const parent = dirname(filePath);
+      const h = kernel.vfs.readFile(filePath);
+      const c = kernel.vfs.exists(joinPath(parent, 'style.css'))
+        ? kernel.vfs.readFile(joinPath(parent, 'style.css'))
+        : '';
+      const j = kernel.vfs.exists(joinPath(parent, 'script.js'))
+        ? kernel.vfs.readFile(joinPath(parent, 'script.js'))
+        : '';
+      setProjectDir(parent);
+      setTab('html');
+      setHtml(h);
+      setCss(c);
+      setJs(j);
+      setLogs([]);
+      setSrcDoc(buildSrcDoc(h, c, j, nonceRef.current));
+      return;
+    }
     const dir = win.launchArgs?.cwd ?? `${PROJECTS_ROOT}/starter`;
     if (kernel.vfs.exists(dir)) {
       loadProject(dir);
@@ -203,7 +222,7 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
       })();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [win.id]);
+  }, [win.id, win.launchArgs?.filePath]);
 
   useEffect(() => {
     const onMsg = (e: MessageEvent) => {
