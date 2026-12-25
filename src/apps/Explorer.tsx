@@ -693,10 +693,19 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
         shortcut: 'Ctrl+X',
         onSelect: () => kernel.setClipboard('cut', activePaths),
       },
+      ...(node.type === 'directory'
+        ? [
+            {
+              id: 'open-editor',
+              label: 'Open in Editor',
+              onSelect: () => kernel.openApp('editor', { cwd: node.path }),
+            },
+          ]
+        : []),
       {
         id: 'term',
         label: 'Open in Terminal',
-        dividerBefore: true,
+        dividerBefore: node.type === 'file',
         onSelect: () =>
           kernel.openApp('terminal', { cwd: node.type === 'directory' ? node.path : cwd }),
       },
@@ -754,9 +763,14 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
           onSelect: () => fileInputRef.current?.click(),
         },
         {
+          id: 'open-editor-bg',
+          label: 'Open Folder in Editor',
+          dividerBefore: true,
+          onSelect: () => kernel.openApp('editor', { cwd }),
+        },
+        {
           id: 'term',
           label: 'Open Terminal Here',
-          dividerBefore: true,
           onSelect: () => kernel.openApp('terminal', { cwd }),
         },
       ],

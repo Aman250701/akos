@@ -1,9 +1,10 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeftRight,
   Code2,
   Columns2,
   Download,
+  ExternalLink,
   Eye,
   FilePlus2,
   FolderOpen,
@@ -17,9 +18,14 @@ import {
   RotateCcw,
   Save,
   Search,
+  Terminal as TerminalIcon,
   WrapText,
   X,
 } from 'lucide-react';
+
+const LinuxConsole = lazy(() =>
+  import('../components/LinuxConsole').then((m) => ({ default: m.LinuxConsole })),
+);
 import { CodeMirrorEditor, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
 import { detectLanguageLabel } from '../components/codeLanguages';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -205,19 +211,27 @@ export function Editor({ win, vfsVersion }: EditorProps) {
       return next;
     });
   };
-  const [showSidebar, setShowSidebar] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  const launchFolder =
+    win.launchArgs?.cwd && !isLocalPath(win.launchArgs.cwd) ? win.launchArgs.cwd : null;
+  const [workspaceRoot, setWorkspaceRoot] = useState<string>(launchFolder ?? '/home/user');
+  // VS Code behavior: single-file (or bare) launch opens clean with NO file tree;
+  // opening a folder ("Open in Editor") opens the file tree scoped to that folder.
+  const [showSidebar, setShowSidebar] = useState<boolean>(() => Boolean(launchFolder));
+  const [showTerminal, setShowTerminal] = useState(false);
+  const [termHeight, setTermHeight] = useState(210);
+  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(() =>
+    launchFolder
+      ? new Set([launchFolder])
+      : new Set([
+          '/home/user',
+          '/home/user/Desktop',
+          '/home/user/Documents',
+          '/home/user/Documents/projects',
+        ]),
   );
-  const [expandedDirs, setExpandedDirs] = useState<Set<string>>(
-    () =>
-      new Set([
-        '/home/user',
-        '/home/user/Desktop',
-        '/home/user/Documents',
-        '/home/user/Documents/projects',
-      ]),
-  );
-  const [selectedDir, setSelectedDir] = useState('/home/user/Documents');
+  const [selectedDir, setSelectedDir] = useState(launchFolder ?? '/home/user/Documents');
+  const lastLaunchCwdRef = useRef<string | undefined>(win.launchArgs?.cwd);
+  const lastTermCwdRef = useRef<string | null>(null);
   const [createKind, setCreateKind] = useState<'file' | 'folder' | null>(null);
   const [newEntryName, setNewEntryName] = useState('');
   const [renamingPath, setRenamingPath] = useState<string | null>(null);
@@ -301,8 +315,67 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   }, [pendingLocalSig]);
 
   useEffect(() => {
-    kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${activeName} — Notes & Code`);
-  }, [activeName, isDirty, win.id]);
+    const cwd = win.launchArgs?.cwd;
+    if (!cwd || isLocalPath(cwd) || cwd === lastLaunchCwdRef.current) return;
+    lastLaunchCwdRef.current = cwd;
+    setWorkspaceRoot(cwd);
+    setSelectedDir(cwd);
+    setExpandedDirs((prev) => new Set(prev).add(cwd));
+    setShowSidebar(true);
+  }, [win.launchArgs?.cwd]);
+
+  const toggleIntegratedTerminal = useCallback(() => {
+    setShowTerminal((prev) => {
+      const next = !prev;
+      if (next) {
+        const curFile = tabs.find((t) => t.id === activeId)?.filePath;
+        const targetDir =
+          workspaceRoot !== '/home/user'
+            ? workspaceRoot
+            : curFile && !isLocalPath(curFile) && curFile.startsWith('/home/user/')
+              ? dirname(curFile)
+              : '/home/user';
+        if (lastTermCwdRef.current !== targetDir) {
+          lastTermCwdRef.current = targetDir;
+          kernel.linux.changeDirectory(targetDir);
+        }
+      }
+      return next;
+    });
+  }, [activeId, tabs, workspaceRoot]);
+
+  const handleTermResizeStart = (e: React.PointerEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    const startY = e.clientY;
+    const startH = termHeight;
+    const el = e.currentTarget;
+    el.setPointerCapture(e.pointerId);
+    const onMove = (ev: PointerEvent) => {
+      const dy = startY - ev.clientY;
+      setTermHeight(Math.max(120, Math.min(440, startH + dy)));
+    };
+    const onUp = () => {
+      try {
+        el.releasePointerCapture(e.pointerId);
+      } catch {
+        // Already released
+      }
+      el.removeEventListener('pointermove', onMove);
+      el.removeEventListener('pointerup', onUp);
+      el.removeEventListener('pointercancel', onUp);
+    };
+    el.addEventListener('pointermove', onMove);
+    el.addEventListener('pointerup', onUp);
+    el.addEventListener('pointercancel', onUp);
+  };
+
+  useEffect(() => {
+    const titleLabel =
+      !activeTab?.filePath && workspaceRoot !== '/home/user'
+        ? basename(workspaceRoot)
+        : activeName;
+    kernel.setWindowTitle(win.id, `${isDirty ? '• ' : ''}${titleLabel} — Notes & Code`);
+  }, [activeName, activeTab?.filePath, isDirty, win.id, workspaceRoot]);
 
   // Persist open VFS tab paths only when tab list or active path changes (never per keystroke)
   const tabPathsSig = tabs.map((t) => (t.filePath && !isLocalPath(t.filePath) ? t.filePath : '')).join('\0');
@@ -678,6 +751,9 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           setQuickQuery('');
           setQuickIdx(0);
           setShowQuickOpen((v) => !v);
+        } else if (e.ctrlKey && e.key === '`') {
+          e.preventDefault();
+          toggleIntegratedTerminal();
         }
       }}
     >
@@ -764,7 +840,12 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           <Search size={13} />
           <span>Go</span>
         </button>
-        <button type="button" className="tool-btn tool-btn--primary" onClick={() => void saveTab()}>
+        <button
+          type="button"
+          className={`tool-btn ${isDirty ? 'tool-btn--primary' : ''}`}
+          onClick={() => void saveTab()}
+          title="Save active file (Ctrl+S)"
+        >
           <Save size={14} />
           <span>Save</span>
         </button>
@@ -916,6 +997,16 @@ export function Editor({ win, vfsVersion }: EditorProps) {
             </button>
           </div>
         )}
+        <button
+          type="button"
+          className={`tool-btn ${showTerminal ? 'tool-btn--active' : ''}`}
+          onClick={toggleIntegratedTerminal}
+          title="Toggle integrated Alpine Linux terminal (Ctrl+`)"
+          aria-pressed={showTerminal}
+        >
+          <TerminalIcon size={13} />
+          <span>Terminal</span>
+        </button>
         <button type="button" className="tool-btn" onClick={exportToHost} title="Download to PC">
           <Download size={14} />
         </button>
@@ -1119,10 +1210,23 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         {showSidebar && (
           <aside className="editor-tree">
             <div className="editor-tree__head">
-              <span title={`New items create inside ${selectedDir}`}>
-                {basename(selectedDir) || 'Home'}
+              <span title={`Folder root: ${workspaceRoot} (new items create in ${selectedDir})`}>
+                {basename(workspaceRoot) || 'Home'}
               </span>
               <span className="editor-tree__head-btns">
+                {workspaceRoot !== '/home/user' && (
+                  <button
+                    type="button"
+                    className="icon-btn"
+                    title="Show all of /home/user"
+                    onClick={() => {
+                      setWorkspaceRoot('/home/user');
+                      setSelectedDir('/home/user');
+                    }}
+                  >
+                    <FolderOpen size={13} />
+                  </button>
+                )}
                 <button
                   type="button"
                   className="icon-btn"
@@ -1163,7 +1267,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
             )}
             <div className="editor-tree__list">
               <EditorTreeBranch
-                dirPath="/home/user"
+                dirPath={workspaceRoot}
                 depth={0}
                 expanded={expandedDirs}
                 activePath={activeTab?.filePath ?? null}
@@ -1220,6 +1324,55 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           )}
         </div>
       </div>
+
+      {showTerminal && (
+        <section
+          className="editor__terminal"
+          style={{ height: termHeight }}
+          aria-label="Integrated terminal"
+        >
+          <div
+            className="editor__term-resize"
+            onPointerDown={handleTermResizeStart}
+            title="Drag to resize terminal panel"
+          />
+          <div className="editor__term-head">
+            <TerminalIcon size={12} />
+            <span>TERMINAL · Alpine Linux</span>
+            <div className="explorer__spacer" />
+            <button
+              type="button"
+              className="icon-btn"
+              title="Open in standalone Terminal window"
+              aria-label="Pop out terminal"
+              onClick={() => kernel.openApp('terminal', { tab: 'linux' })}
+            >
+              <ExternalLink size={12} />
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              title="Close terminal panel (Ctrl+`)"
+              aria-label="Close integrated terminal"
+              onClick={() => setShowTerminal(false)}
+            >
+              <X size={13} />
+            </button>
+          </div>
+          <div className="editor__term-body">
+            <Suspense
+              fallback={
+                <div className="app-loading app-loading--dark" role="status">
+                  <span className="app-loading__dot" />
+                  <span>Loading Linux console…</span>
+                </div>
+              }
+            >
+              <LinuxConsole fontSize={12} systemTheme={theme} />
+            </Suspense>
+          </div>
+        </section>
+      )}
 
       <footer className="editor__status">
         <span className="mono">

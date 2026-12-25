@@ -493,6 +493,12 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
             });
           },
         });
+      } else {
+        entries.push({
+          id: 'open-editor-dir',
+          label: 'Open in Editor',
+          onSelect: () => kernel.openApp('editor', { cwd: target.path }),
+        });
       }
       entries.push({
         id: 'copy',
