@@ -110,6 +110,24 @@ export function buildDisableNetworkCommand(): string {
   return 'ip link set eth0 down 2>/dev/null || true';
 }
 
+/**
+ * Lightweight wake-up script sent after restoring a pre-booted v86 state snapshot.
+ * Kernel modules and /etc/apk/repositories are already baked into the snapshot.
+ */
+export function buildWakeupCommand(hasRelay: boolean): string {
+  const cmds: string[] = [
+    'grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt',
+    `for d in ${HOME_SUBDIRS.join(' ')}; do [ -e "/root/$d" ] || [ -L "/root/$d" ] || ln -s "/mnt${HOME_ROOT}/$d" "/root/$d"; done`,
+    `cd /mnt${HOME_ROOT} && ls`,
+  ];
+  if (hasRelay) {
+    cmds.push(
+      '(ip link set eth0 up 2>/dev/null && udhcpc -q -i eth0 -t 4 -T 2 -n >/dev/null 2>&1 && ip -4 addr show eth0 | grep inet) &',
+    );
+  }
+  return cmds.join('; ');
+}
+
 export function normalizeRelayProbeUrl(relayUrl: string): string | null {
   const trimmed = relayUrl.trim();
   if (!trimmed || trimmed === 'fetch') return null;

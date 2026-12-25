@@ -24,6 +24,8 @@ public/vm/*.iso
 public/vm/*.bin
 public/vm/*.wasm
 public/vm/alpine-*
+public/vm/*.gz
+public/vm/*.meta.json
 
 # Playwright output
 playwright-report/

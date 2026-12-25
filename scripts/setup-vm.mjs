@@ -174,4 +174,31 @@ if (missing.length > 0) {
   console.log('Already present: alpine-vmlinuz-virt, alpine-initramfs-virt');
 }
 
+// 4. Download optional pre-booted v86 state snapshot from GitHub Releases for ~1-3s boot
+const releaseBase =
+  process.env.AKOS_VM_STATE_RELEASE_URL ||
+  'https://github.com/Aman250701/akos/releases/download/vm-state-v1';
+
+for (const name of ['alpine-3.25-state.meta.json', 'alpine-3.25-state.bin.gz']) {
+  const dst = join(outDir, name);
+  if (existsSync(dst)) {
+    console.log(`Already present: ${name}`);
+    continue;
+  }
+  const url = `${releaseBase.replace(/\/$/, '')}/${name}`;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) {
+      console.log(`Optional snapshot ${name} not available yet (HTTP ${res.status}) — cold boot fallback will be used.`);
+      break;
+    }
+    const buf = Buffer.from(await res.arrayBuffer());
+    writeFileSync(dst, buf);
+    console.log(`Downloaded ${name} (${(buf.byteLength / (1024 * 1024)).toFixed(2)} MB)`);
+  } catch (err) {
+    console.log(`Optional snapshot ${name} fetch skipped (${err instanceof Error ? err.message : String(err)})`);
+    break;
+  }
+}
+
 console.log('AKOS VM assets ready in public/vm/');

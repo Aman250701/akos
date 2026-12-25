@@ -6,6 +6,7 @@ import {
   buildDisableNetworkCommand,
   buildEnableNetworkCommand,
   buildLinuxInitCommand,
+  buildWakeupCommand,
   normalizeRelayProbeUrl,
   shouldDelegateToLinux,
 } from '../linuxCommands';
@@ -74,5 +75,17 @@ describe('linuxCommands', () => {
     expect(normalizeRelayProbeUrl('fetch')).toBeNull();
     expect(normalizeRelayProbeUrl('')).toBeNull();
     expect(normalizeRelayProbeUrl('http://example.com')).toBeNull();
+  });
+
+  it('builds valid wake-up commands for restored snapshots', () => {
+    const online = buildWakeupCommand(true);
+    expect(online).not.toContain('&;');
+    expect(online).not.toContain('modprobe');
+    expect(online).toContain('mount -t 9p');
+    expect(online.endsWith('&')).toBe(true);
+
+    const offline = buildWakeupCommand(false);
+    expect(offline).not.toContain('&;');
+    expect(offline.endsWith('&')).toBe(false);
   });
 });

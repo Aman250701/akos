@@ -59,7 +59,8 @@ A browser-based operating system built with React, TypeScript, and Vite using a 
 
 ```bash
 npm install
-npm run vm:setup   # copies v86.wasm & downloads BIOS + Alpine Linux 3.25 ISO (gitignored)
+npm run vm:setup      # copies v86.wasm & downloads BIOS + Alpine Linux 3.25 ISO + optional vm-state-v1 snapshot (gitignored)
+npm run vm:snapshot   # optional: builds & self-verifies a pre-booted v86 memory snapshot in public/vm/
 npm run dev
 ```
 
@@ -81,7 +82,7 @@ npm run build
 
 ## Deployment (Vercel)
 
-[vercel.json](vercel.json) configures `npm run vm:setup && npm run build`, `COOP/COEP` headers (`same-origin` / `credentialless` for `SharedArrayBuffer`), and 7-day caching on `/vm/*`. [scripts/setup-vm.mjs](scripts/setup-vm.mjs) uses a pure-JS ISO 9660 + Rock Ridge extractor so builds work identically on Linux, macOS, and Windows.
+[vercel.json](vercel.json) configures `npm run vm:setup && npm run build`, `COOP/COEP` headers (`same-origin` / `credentialless` for `SharedArrayBuffer`), and 7-day caching on `/vm/*`. [scripts/setup-vm.mjs](scripts/setup-vm.mjs) uses a pure-JS ISO 9660 + Rock Ridge extractor so builds work identically on Linux, macOS, and Windows, and also fetches the optional pre-booted snapshot (`alpine-3.25-state.bin.gz` + `.meta.json`) from the `vm-state-v1` GitHub Release (cleanly falling back to normal cold boot when unavailable). On first visit, the browser caches the compressed snapshot in the Cache API (`akos-vm-assets-v1`) for near-instant repeat restores.
 
 ## Credits & Licenses
 

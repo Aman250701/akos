@@ -15,7 +15,8 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test",
     "preview": "vite preview",
-    "vm:setup": "node scripts/setup-vm.mjs"
+    "vm:setup": "node scripts/setup-vm.mjs",
+    "vm:snapshot": "node scripts/build-snapshot.mjs"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",

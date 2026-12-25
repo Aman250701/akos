@@ -129,7 +129,13 @@ export function LinuxConsole({ fontSize = 12.5 }: { fontSize?: number }) {
       {active && (
         <div className="linux-toolbar">
           <span className={`pill pill--${vm.status === 'running' ? 'ok' : 'amber'}`}>
-            {vm.status === 'running' ? 'Alpine 3.25 Live' : 'Booting…'}
+            {vm.status === 'running'
+              ? vm.bootMode === 'snapshot'
+                ? 'Alpine 3.25 · fast'
+                : 'Alpine 3.25 Live'
+              : vm.bootMode === 'snapshot'
+                ? 'Restoring…'
+                : 'Booting…'}
           </span>
           {vm.autoSyncActive && (
             <span

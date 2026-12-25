@@ -1,4 +1,5 @@
 import type { V86, V86Options } from 'v86';
+import { logDiagnostic } from './diagnosticsLog';
 import type { TypedEventBus } from './eventBus';
 import {
   ALPINE_VERSION,
@@ -10,11 +11,18 @@ import {
   buildDisableNetworkCommand,
   buildEnableNetworkCommand,
   buildLinuxInitCommand,
+  buildWakeupCommand,
   normalizeRelayProbeUrl,
 } from './linuxCommands';
 import type { ProcessManager } from './processManager';
 import type { KernelEventMap } from './types';
 import { guessMimeType, type VirtualFileSystem } from './vfs';
+import {
+  clearCachedSnapshot,
+  fetchSnapshotMeta,
+  loadCachedSnapshotBuffer,
+  type VmSnapshotMeta,
+} from './vmSnapshot';
 
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
 export type LinuxDistro = 'alpine';
@@ -76,6 +84,8 @@ export interface LinuxVmSnapshot {
   apkState: ApkIndexState;
   relayHealth: RelayHealthState;
   syncError: string | null;
+  bootMode: 'snapshot' | 'cold' | null;
+  snapshotCached: boolean;
 }
 
 interface Fs9pInode {
@@ -305,6 +315,8 @@ export class LinuxVmManager {
     apkState: 'idle',
     relayHealth: 'unknown',
     syncError: null,
+    bootMode: null,
+    snapshotCached: false,
   };
 
   constructor(
@@ -604,7 +616,7 @@ export class LinuxVmManager {
     return this.assetsPromise;
   }
 
-  async start(): Promise<void> {
+  async start(opts?: { skipSnapshot?: boolean }): Promise<void> {
     if (this.state.status === 'booting' || this.state.status === 'running') {
       return;
     }
@@ -635,6 +647,8 @@ export class LinuxVmManager {
       networkEnabled: Boolean(relayUrl),
       apkState: 'idle',
       syncError: null,
+      bootMode: null,
+      snapshotCached: false,
     });
     this.bootHadNet = Boolean(relayUrl);
 
@@ -648,15 +662,40 @@ export class LinuxVmManager {
       return;
     }
 
+    // Attempt fast snapshot restore (skips BIOS, kernel boot, and OpenRC completely)
+    let snapshotMeta: VmSnapshotMeta | null = null;
+    let snapshotData: { buffer: ArrayBuffer; fromCache: boolean } | null = null;
+    if (!opts?.skipSnapshot) {
+      try {
+        snapshotMeta = await fetchSnapshotMeta();
+        if (snapshotMeta) {
+          snapshotData = await loadCachedSnapshotBuffer(snapshotMeta, (text) => {
+            this.setState({ progressText: text });
+          });
+        }
+      } catch (err) {
+        logDiagnostic('vm:snapshot-attempt', err);
+        snapshotData = null;
+      }
+    }
+
+    const usedSnapshot = Boolean(snapshotData);
+    this.setState({
+      bootMode: usedSnapshot ? 'snapshot' : 'cold',
+      snapshotCached: Boolean(snapshotData?.fromCache),
+    });
+
     try {
       this.setState({
-        progressText: `Starting Alpine Linux 3.25 (${memMb} MB RAM)…`,
+        progressText: usedSnapshot
+          ? `Restoring Alpine Linux 3.25 snapshot (${memMb} MB RAM)…`
+          : `Starting Alpine Linux 3.25 (${memMb} MB RAM)…`,
       });
 
       const proc = this.procs.spawnDaemon({
         appId: 'linux',
         name: 'v86-alpine',
-        command: `v86 --alpine=3.25 --mem=${memMb}M${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`,
+        command: `v86 --alpine=3.25 --mem=${memMb}M${usedSnapshot ? ' --snapshot' : ''}${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`,
         user: 'root',
         allocatedRamMb: memMb,
       });
@@ -670,8 +709,6 @@ export class LinuxVmManager {
         vga_memory_size: 4 * 1024 * 1024,
         bios: { url: VM_PATHS.bios },
         vga_bios: { url: VM_PATHS.vgaBios },
-        bzimage: { url: VM_PATHS.alpineKernel },
-        initrd: { url: VM_PATHS.alpineInitrd },
         cdrom: {
           url: VM_PATHS.alpineIso,
           async: true,
@@ -680,17 +717,20 @@ export class LinuxVmManager {
         cmdline:
           'console=ttyS0,115200 modules=loop,squashfs,sd-mod,usb-storage,sr_mod,ata_piix,virtio_net,9pnet_virtio,9p tsc=reliable mitigations=off quiet',
         filesystem: {},
+        net_device: relayUrl
+          ? { type: 'virtio', relay_url: relayUrl }
+          : { type: 'virtio' },
         disable_keyboard: true,
         disable_mouse: true,
         disable_speaker: true,
-        autostart: true,
+        autostart: !usedSnapshot,
       };
 
-      if (relayUrl) {
-        options.net_device = {
-          type: 'virtio',
-          relay_url: relayUrl,
-        };
+      if (!snapshotData) {
+        options.bzimage = { url: VM_PATHS.alpineKernel };
+        options.initrd = { url: VM_PATHS.alpineInitrd };
+      } else {
+        options.preserve_mac_from_state_image = false;
       }
 
       const emulator = new V86Ctor(options);
@@ -726,13 +766,78 @@ export class LinuxVmManager {
         this.schedulePullFromGuest();
       });
 
-      emulator.add_listener('emulator-ready', async () => {
+      emulator.add_listener('emulator-loaded', async () => {
+        if (this.emulator !== emulator) return;
+
+        if (snapshotData) {
+          try {
+            await emulator.restore_state(snapshotData.buffer);
+            await emulator.run();
+          } catch (err) {
+            logDiagnostic('vm:snapshot-restore', err);
+            await clearCachedSnapshot(snapshotMeta);
+            try {
+              await emulator.destroy();
+            } catch {
+              // Ignore teardown errors during fallback
+            }
+            if (this.state.pid !== null) {
+              this.procs.terminate(this.state.pid, true);
+            }
+            this.emulator = null;
+            this.setState({
+              status: 'idle',
+              pid: null,
+              bootMode: null,
+              snapshotCached: false,
+            });
+            this.onNotify(
+              'Snapshot restore failed',
+              'Cleared cached snapshot and falling back to normal Alpine boot.',
+              'warning',
+            );
+            void this.start({ skipSnapshot: true });
+            return;
+          }
+        }
+
+        if (this.emulator !== emulator) return;
         this.setState({
           status: 'running',
           progressText: '',
         });
         await this.syncVfsToGuest(true);
         this.enableLiveSync();
+
+        if (usedSnapshot) {
+          // Restored VM wakes up already logged in at localhost:~# with modules & repos ready
+          this.autoLoginSent = true;
+          this.homeLinkSent = true;
+          const hasRelay = Boolean(this.state.relayUrl);
+          if (hasRelay) this.setState({ networkState: 'connecting' });
+          window.setTimeout(() => {
+            if (!this.emulator || this.emulator !== emulator || this.state.status !== 'running') return;
+            this.emulator.serial0_send(`${buildWakeupCommand(hasRelay)}\n`);
+            this.setState({ shellReady: true });
+            if (this.pendingCommands.length > 0) {
+              const queued = [...this.pendingCommands];
+              this.pendingCommands = [];
+              window.setTimeout(() => {
+                if (!this.emulator || this.emulator !== emulator || this.state.status !== 'running') return;
+                for (const c of queued) {
+                  this.emulator.serial0_send(`${c}\n`);
+                }
+              }, 450);
+            }
+            this.onNotify(
+              'Alpine Linux 3.25 ready',
+              snapshotData?.fromCache
+                ? 'Restored instantly from cached snapshot.'
+                : 'Restored from pre-booted snapshot.',
+              'success',
+            );
+          }, 220);
+        }
       });
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
