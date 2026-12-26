@@ -559,6 +559,16 @@ export function Explorer({ win, vfsVersion }: ExplorerProps) {
     } else if (e.key === 'Delete' && selectedPaths.length > 0) {
       e.preventDefault();
       void deletePaths(selectedPaths);
+    } else if (
+      e.key === ' ' &&
+      !e.ctrlKey &&
+      !e.metaKey &&
+      !e.altKey &&
+      selectedPaths.length > 0 &&
+      (e.target as HTMLElement).tagName !== 'BUTTON'
+    ) {
+      e.preventDefault();
+      setShowPreview((p) => !p);
     } else if (e.key === 'F2' && selectedPaths.length === 1 && !inTrash && !inLocal) {
       e.preventDefault();
       const target = selectedPaths[0];

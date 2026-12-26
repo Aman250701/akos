@@ -706,6 +706,7 @@
   height: 100%;
   padding: 12px;
   gap: 8px;
+  overflow-y: auto;
 }
 
 .calc__head {

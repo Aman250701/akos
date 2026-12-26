@@ -180,8 +180,10 @@ export interface ContextMenuEntry {
   shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
+  checked?: boolean;
   dividerBefore?: boolean;
-  onSelect: () => void;
+  submenu?: ContextMenuEntry[];
+  onSelect?: () => void;
 }
 
 export interface KernelEventMap {

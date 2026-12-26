@@ -254,6 +254,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   });
   const [lastAutosaved, setLastAutosaved] = useState<string | null>(null);
   const [confirmCloseTabId, setConfirmCloseTabId] = useState<string | null>(null);
+  const [confirmCloseWindow, setConfirmCloseWindow] = useState(false);
   const [showOpen, setShowOpen] = useState(false);
   const [showSaveAs, setShowSaveAs] = useState(false);
   const [saveAsInput, setSaveAsInput] = useState(
@@ -410,6 +411,17 @@ export function Editor({ win, vfsVersion }: EditorProps) {
 
   // Warn before unloading browser tab when any buffer has unsaved changes
   const anyDirty = tabs.some((t) => t.content !== t.savedContent);
+  const anyDirtyRef = useRef(anyDirty);
+  useEffect(() => {
+    anyDirtyRef.current = anyDirty;
+  }, [anyDirty]);
+  useEffect(() => {
+    return kernel.registerCloseGuard(win.id, () => {
+      if (!anyDirtyRef.current) return true;
+      setConfirmCloseWindow(true);
+      return false;
+    });
+  }, [win.id]);
   useEffect(() => {
     if (!anyDirty) return;
     const onBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -1436,6 +1448,19 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           />
         );
       })()}
+      {confirmCloseWindow && (
+        <ConfirmModal
+          title="Discard unsaved changes?"
+          body="One or more open tabs have unsaved edits. Closing this Editor window will discard them."
+          confirmLabel="Discard & Close"
+          onCancel={() => setConfirmCloseWindow(false)}
+          onConfirm={() => {
+            setConfirmCloseWindow(false);
+            anyDirtyRef.current = false;
+            kernel.closeWindow(win.id);
+          }}
+        />
+      )}
     </div>
   );
 }

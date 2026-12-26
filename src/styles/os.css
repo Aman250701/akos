@@ -1316,6 +1316,34 @@
   font-size: 12.5px;
 }
 
+.context-menu__item--open {
+  background: var(--surface-hover);
+}
+
+.context-menu__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.context-menu__check {
+  width: 14px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+
+.context-menu__arrow {
+  opacity: 0.72;
+  flex-shrink: 0;
+}
+
+.context-menu--sub {
+  min-width: 185px;
+  z-index: 7010;
+}
+
 .context-menu__item:hover {
   background: var(--accent-soft);
 }

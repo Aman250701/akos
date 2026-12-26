@@ -371,25 +371,101 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
 
     const entries: ContextMenuEntry[] = [
       {
-        id: 'new-sticky-note',
-        label: 'New Sticky Note',
-        onSelect: () => spawnStickyNote(clickX, clickY, 'yellow'),
+        id: 'view-menu',
+        label: 'View',
+        submenu: [
+          {
+            id: 'clean-grid',
+            label: 'Clean Up Grid',
+            onSelect: () => {
+              const m = getIconMetrics();
+              const snapped: Record<string, IconPos> = {};
+              const taken = new Set<string>();
+              for (const [idx, item] of items.entries()) {
+                const cur = effectivePositions[item.id] ?? defaultPosition(idx);
+                const col = Math.max(0, Math.round((cur.x - m.startX) / (m.w + m.gap)));
+                let row = Math.max(0, Math.round((cur.y - m.startY) / (m.h + m.gap)));
+                while (taken.has(`${col},${row}`)) row += 1;
+                taken.add(`${col},${row}`);
+                snapped[item.id] = clampPos(
+                  m.startX + col * (m.w + m.gap),
+                  m.startY + row * (m.h + m.gap),
+                );
+              }
+              persistPositions(snapped);
+              kernel.notify('Grid cleaned up', 'Snapped desktop icons neatly onto the grid.', 'info');
+            },
+          },
+          {
+            id: 'auto-arrange',
+            label: 'Auto-Arrange Icons',
+            onSelect: () => {
+              persistPositions({});
+              kernel.notify('Desktop arranged', 'Icons snapped back to the default grid.', 'info');
+            },
+          },
+          {
+            id: 'toggle-icons',
+            label: 'Show Desktop Icons',
+            checked: settings.showDesktopIcons,
+            dividerBefore: true,
+            onSelect: () =>
+              void kernel.updateSettings({ showDesktopIcons: !settings.showDesktopIcons }),
+          },
+          {
+            id: 'toggle-widgets',
+            label: 'Show Desktop Widgets',
+            checked: Boolean(settings.showDesktopWidgets),
+            onSelect: () =>
+              void kernel.updateSettings({ showDesktopWidgets: !settings.showDesktopWidgets }),
+          },
+        ],
       },
       {
-        id: 'new-file',
-        label: 'New Markdown File',
-        onSelect: () => {
-          const name = `Note-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.md`;
-          const path = joinPath('/home/user/Desktop', name);
-          void kernel.vfs.writeFile(path, `# ${name}\n\n`).then(() => {
-            kernel.openPath(path);
-          });
-        },
-      },
-      {
-        id: 'new-folder',
-        label: 'New Folder…',
-        onSelect: openNewFolderPrompt,
+        id: 'sort-menu',
+        label: 'Sort by',
+        submenu: [
+          {
+            id: 'sort-name',
+            label: 'Name',
+            onSelect: () => {
+              const sorted = [...items].sort((a, b) => a.label.localeCompare(b.label));
+              const next: Record<string, IconPos> = {};
+              sorted.forEach((item, idx) => {
+                next[item.id] = defaultPosition(idx);
+              });
+              persistPositions(next);
+              kernel.notify('Desktop sorted', 'Sorted icons alphabetically by name.', 'info');
+            },
+          },
+          {
+            id: 'sort-type',
+            label: 'Item type',
+            onSelect: () => {
+              const rank = (it: DesktopItem) =>
+                it.kind === 'app'
+                  ? 0
+                  : it.kind === 'trash'
+                    ? 1
+                    : it.node?.type === 'directory'
+                      ? 2
+                      : 3;
+              const sorted = [...items].sort(
+                (a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label),
+              );
+              const next: Record<string, IconPos> = {};
+              sorted.forEach((item, idx) => {
+                next[item.id] = defaultPosition(idx);
+              });
+              persistPositions(next);
+              kernel.notify(
+                'Desktop sorted',
+                'Sorted icons by type (Apps, Trash, Folders, Files).',
+                'info',
+              );
+            },
+          },
+        ],
       },
       ...(kernel.getSnapshot().clipboard?.paths.length
         ? [
@@ -403,69 +479,33 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
           ]
         : []),
       {
-        id: 'clean-grid',
-        label: 'Clean Up Grid',
+        id: 'new-menu',
+        label: 'New',
         dividerBefore: true,
-        onSelect: () => {
-          const m = getIconMetrics();
-          const snapped: Record<string, IconPos> = {};
-          const taken = new Set<string>();
-          for (const [idx, item] of items.entries()) {
-            const cur = effectivePositions[item.id] ?? defaultPosition(idx);
-            const col = Math.max(0, Math.round((cur.x - m.startX) / (m.w + m.gap)));
-            let row = Math.max(0, Math.round((cur.y - m.startY) / (m.h + m.gap)));
-            while (taken.has(`${col},${row}`)) row += 1;
-            taken.add(`${col},${row}`);
-            snapped[item.id] = clampPos(
-              m.startX + col * (m.w + m.gap),
-              m.startY + row * (m.h + m.gap),
-            );
-          }
-          persistPositions(snapped);
-          kernel.notify('Grid cleaned up', 'Snapped desktop icons neatly onto the grid.', 'info');
-        },
-      },
-      {
-        id: 'sort-name',
-        label: 'Sort Icons by Name',
-        onSelect: () => {
-          const sorted = [...items].sort((a, b) => a.label.localeCompare(b.label));
-          const next: Record<string, IconPos> = {};
-          sorted.forEach((item, idx) => {
-            next[item.id] = defaultPosition(idx);
-          });
-          persistPositions(next);
-          kernel.notify('Desktop sorted', 'Sorted icons alphabetically by name.', 'info');
-        },
-      },
-      {
-        id: 'sort-type',
-        label: 'Sort Icons by Type',
-        onSelect: () => {
-          const rank = (it: DesktopItem) =>
-            it.kind === 'app' ? 0 : it.kind === 'trash' ? 1 : it.node?.type === 'directory' ? 2 : 3;
-          const sorted = [...items].sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label));
-          const next: Record<string, IconPos> = {};
-          sorted.forEach((item, idx) => {
-            next[item.id] = defaultPosition(idx);
-          });
-          persistPositions(next);
-          kernel.notify('Desktop sorted', 'Sorted icons by type (Apps, Trash, Folders, Files).', 'info');
-        },
-      },
-      {
-        id: 'auto-arrange',
-        label: 'Auto-Arrange Icons',
-        onSelect: () => {
-          persistPositions({});
-          kernel.notify('Desktop arranged', 'Icons snapped back to the default grid.', 'info');
-        },
-      },
-      {
-        id: 'toggle-widgets',
-        label: settings.showDesktopWidgets ? 'Hide Desktop Widgets' : 'Show Desktop Widgets',
-        onSelect: () =>
-          void kernel.updateSettings({ showDesktopWidgets: !settings.showDesktopWidgets }),
+        submenu: [
+          {
+            id: 'new-sticky-note',
+            label: 'Sticky Note',
+            onSelect: () => spawnStickyNote(clickX, clickY, 'yellow'),
+          },
+          {
+            id: 'new-file',
+            label: 'Markdown File',
+            onSelect: () => {
+              const name = `Note-${new Date().toTimeString().slice(0, 8).replace(/:/g, '')}.md`;
+              const path = joinPath('/home/user/Desktop', name);
+              void kernel.vfs.writeFile(path, `# ${name}\n\n`).then(() => {
+                kernel.openPath(path);
+              });
+            },
+          },
+          {
+            id: 'new-folder',
+            label: 'Folder…',
+            dividerBefore: true,
+            onSelect: openNewFolderPrompt,
+          },
+        ],
       },
       {
         id: 'open-term',
@@ -493,14 +533,8 @@ export const Desktop = memo(function Desktop({ settings, vfsVersion, booted, onO
         },
       },
       {
-        id: 'toggle-icons',
-        label: settings.showDesktopIcons ? 'Hide Desktop Icons' : 'Show Desktop Icons',
-        onSelect: () => void kernel.updateSettings({ showDesktopIcons: !settings.showDesktopIcons }),
-      },
-      {
         id: 'settings',
         label: 'Display Settings…',
-        dividerBefore: true,
         onSelect: () => kernel.openApp('settings'),
       },
     ];

@@ -156,6 +156,43 @@ export function LinuxConsole({
       kernel.linux.sendInput(data);
     });
 
+    // Make AKOS file paths printed in Alpine clickable (opens directly in Editor / Gallery / Explorer)
+    const linkDispose = term.registerLinkProvider({
+      provideLinks(y, cb) {
+        const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? '';
+        if (!line) {
+          cb(undefined);
+          return;
+        }
+        const re =
+          /(?:\/mnt)?\/home\/user\/[\w./-]+|~\/[\w./-]+|(?:Desktop|Documents|Downloads|Pictures)\/[\w./-]+/g;
+        const links: Array<{
+          range: { start: { x: number; y: number }; end: { x: number; y: number } };
+          text: string;
+          activate: () => void;
+        }> = [];
+        let m: RegExpExecArray | null;
+        while ((m = re.exec(line)) !== null) {
+          const raw = m[0].replace(/[.,:;)'"]+$/, '');
+          if (!raw) continue;
+          let target = raw;
+          if (target.startsWith('/mnt/home/user/')) target = target.slice('/mnt'.length);
+          else if (target.startsWith('~/')) target = `/home/user/${target.slice(2)}`;
+          else if (!target.startsWith('/')) target = `/home/user/${target}`;
+          if (!kernel.vfs.exists(target)) continue;
+          links.push({
+            range: {
+              start: { x: m.index + 1, y },
+              end: { x: m.index + raw.length + 1, y },
+            },
+            text: raw,
+            activate: () => kernel.openPath(target),
+          });
+        }
+        cb(links.length > 0 ? links : undefined);
+      },
+    });
+
     const fitSafe = () => {
       try {
         fit.fit();
@@ -171,6 +208,7 @@ export function LinuxConsole({
     return () => {
       onActionsReady?.(null);
       ro.disconnect();
+      linkDispose.dispose();
       dataDispose.dispose();
       unsubSerial();
       term.dispose();

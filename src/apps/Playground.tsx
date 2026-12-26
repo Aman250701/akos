@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Download, FolderPlus, Monitor, Play, Save, Smartphone, Trash2 } from 'lucide-react';
+import { Copy, Download, FolderPlus, Globe, Monitor, Play, RotateCcw, Save, Smartphone, Trash2 } from 'lucide-react';
 import { CodeMirrorEditor } from '../components/CodeMirrorEditor';
 import { buildStandaloneHtmlDoc } from '../kernel/htmlExport';
 import { kernel } from '../kernel/kernel';
@@ -342,6 +342,56 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
         <button type="button" className="tool-btn tool-btn--run" onClick={runNow}>
           <Play size={13} />
           <span>Run</span>
+        </button>
+
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => {
+            const name = projectDir.split('/').pop() || 'playground';
+            const doc = buildStandaloneHtmlDoc({ title: name, bodyHtml: html, css, js });
+            void navigator.clipboard?.writeText(doc).then(() => {
+              kernel.notify('Copied HTML', 'Standalone HTML copied to clipboard.', 'success', 'playground');
+            }).catch(() => {
+              kernel.notify('Copy failed', 'Clipboard permission denied.', 'warning', 'playground');
+            });
+          }}
+          title="Copy standalone HTML to clipboard"
+        >
+          <Copy size={13} />
+          <span>Copy</span>
+        </button>
+
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => {
+            setHtml(STARTER_HTML);
+            setCss(STARTER_CSS);
+            setJs(STARTER_JS);
+            setLogs([]);
+            setSrcDoc(buildSrcDoc(STARTER_HTML, STARTER_CSS, STARTER_JS, nonceRef.current));
+            setRunId((n) => n + 1);
+            kernel.notify('Reset template', 'Restored starter HTML/CSS/JS.', 'info', 'playground');
+          }}
+          title="Reset to default starter template"
+        >
+          <RotateCcw size={13} />
+          <span>Reset</span>
+        </button>
+
+        <button
+          type="button"
+          className="tool-btn"
+          onClick={() => {
+            void saveProject().then(() => {
+              kernel.openApp('browser', { filePath: joinPath(projectDir, 'index.html') });
+            });
+          }}
+          title="Save and open live preview in AKOS Browser"
+        >
+          <Globe size={13} />
+          <span>Browser</span>
         </button>
 
         <button

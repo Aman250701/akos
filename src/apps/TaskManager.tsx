@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
-import { Activity, HardDrive, ListTree, Square } from 'lucide-react';
+import { Activity, HardDrive, ListTree, Search, Square } from 'lucide-react';
 import { useProcVersion } from '../kernel/hooks';
 import { kernel } from '../kernel/kernel';
 import {
@@ -21,6 +21,9 @@ export function TaskManager({ vfsVersion, initialSection }: TaskManagerProps) {
   const [tab, setTab] = useState<'processes' | 'status' | 'mounts'>(() =>
     initialSection === 'status' || initialSection === 'mounts' ? initialSection : 'processes',
   );
+  const [procQuery, setProcQuery] = useState('');
+  const [sortBy, setSortBy] = useState<'pid' | 'name' | 'status' | 'uptime'>('pid');
+  const [sortDir, setSortDir] = useState<'asc' | 'desc'>('asc');
   const [, setTick] = useState(0);
   const [cpuPct, setCpuPct] = useState(0);
   const [online, setOnline] = useState(() =>
@@ -73,7 +76,32 @@ export function TaskManager({ vfsVersion, initialSection }: TaskManagerProps) {
   void procVersion;
   void vfsVersion;
 
-  const procs = kernel.procs.list();
+  const procsRaw = kernel.procs.list();
+  const procFilter = procQuery.trim().toLowerCase();
+  const procs = procsRaw
+    .filter(
+      (p) =>
+        !procFilter ||
+        p.name.toLowerCase().includes(procFilter) ||
+        p.command.toLowerCase().includes(procFilter) ||
+        String(p.pid).includes(procFilter) ||
+        p.status.toLowerCase().includes(procFilter),
+    )
+    .sort((a, b) => {
+      let cmp: number;
+      if (sortBy === 'pid') cmp = a.pid - b.pid;
+      else if (sortBy === 'name') cmp = a.name.localeCompare(b.name);
+      else if (sortBy === 'status') cmp = a.status.localeCompare(b.status);
+      else cmp = b.startedAt - a.startedAt; // older startedAt = longer uptime
+      return sortDir === 'asc' ? cmp : -cmp;
+    });
+  const toggleSort = (col: 'pid' | 'name' | 'status' | 'uptime') => {
+    if (sortBy === col) setSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setSortBy(col);
+      setSortDir('asc');
+    }
+  };
   const totals = kernel.procs.getTotals();
   const usage = kernel.vfs.getUsage();
   const mounts = kernel.vfs.getMounts();
@@ -112,15 +140,38 @@ export function TaskManager({ vfsVersion, initialSection }: TaskManagerProps) {
 
       {tab === 'processes' && (
         <div className="tasks__pane">
+          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
+            <div className="web-viewer__form" style={{ maxWidth: 280, height: 28, borderRadius: 8 }}>
+              <Search size={12} />
+              <input
+                type="text"
+                value={procQuery}
+                onChange={(e) => setProcQuery(e.target.value)}
+                placeholder="Filter processes (name, PID, status)…"
+                aria-label="Filter processes"
+              />
+            </div>
+            <span className="muted small" style={{ marginLeft: 'auto' }}>
+              Showing {procs.length} of {procsRaw.length}
+            </span>
+          </div>
           <table className="data-table">
             <thead>
               <tr>
-                <th>PID</th>
-                <th>Name</th>
+                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('pid')}>
+                  PID {sortBy === 'pid' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
+                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('name')}>
+                  Name {sortBy === 'name' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th>User</th>
-                <th>Status</th>
+                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('status')}>
+                  Status {sortBy === 'status' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th>Type</th>
-                <th>Uptime</th>
+                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('uptime')}>
+                  Uptime {sortBy === 'uptime' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                </th>
                 <th />
               </tr>
             </thead>
