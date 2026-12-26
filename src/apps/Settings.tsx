@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Activity,
   Cpu,
@@ -6,6 +7,7 @@ import {
   HardDrive,
   Keyboard,
   Monitor,
+  Package,
   Palette,
   RotateCcw,
   Save,
@@ -28,7 +30,15 @@ import {
   getSnapshotCacheInfo,
   type SnapshotCacheInfo,
 } from '../kernel/vmSnapshot';
+import { loadBookmarks, loadHistory, saveBookmarks, saveHistory } from '../apps/browser/browserStore';
+import { loadStickyNotes, saveStickyNotes } from '../kernel/stickyNotes';
 import { getOpfsVmStateInfo, type OpfsVmStateInfo } from '../kernel/vmOpfs';
+import {
+  exportWorkspaceBundle,
+  parseWorkspaceBundle,
+  sanitizeBundleFileName,
+  type ParsedWorkspaceBundle,
+} from '../kernel/workspaceBundle';
 
 interface SettingsProps {
   settings: OsSettings;
@@ -59,6 +69,10 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
   const [vmCache, setVmCache] = useState<SnapshotCacheInfo | null>(null);
   const [opfsInfo, setOpfsInfo] = useState<OpfsVmStateInfo | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const [exportingBundle, setExportingBundle] = useState(false);
+  const [pendingBundle, setPendingBundle] = useState<ParsedWorkspaceBundle | null>(null);
+  const [importingBundle, setImportingBundle] = useState(false);
+  const bundleImportRef = useRef<HTMLInputElement>(null);
   const vmSnap = useSyncExternalStore(
     kernel.linux.subscribe,
     kernel.linux.getSnapshot,
@@ -147,6 +161,103 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
       kernel.notify('Backup restored', `Imported ${parsed.nodes.length} VFS nodes.`, 'success', 'settings');
     } catch (err) {
       kernel.notify('Import failed', err instanceof Error ? err.message : String(err), 'error', 'settings');
+    }
+  };
+
+  const handleExportWorkspace = async () => {
+    setExportingBundle(true);
+    try {
+      const vfsSnap = await kernel.vfs.exportSnapshotAsync();
+      const stickyNotes = loadStickyNotes();
+      const bookmarks = loadBookmarks();
+      const history = loadHistory();
+      const terminalPrefs = {
+        fontSize: localStorage.getItem('akos_term_font_size'),
+        fontFamily: localStorage.getItem('akos_term_font_family'),
+        scheme: localStorage.getItem('akos_term_scheme'),
+      };
+      const name = `${settings.hostname || 'akos'}-${new Date().toISOString().slice(0, 10)}`;
+      const blob = await exportWorkspaceBundle({
+        name,
+        vfs: vfsSnap,
+        settings,
+        stickyNotes,
+        bookmarks,
+        history,
+        terminalPrefs,
+      });
+      const fileName = sanitizeBundleFileName(name);
+      downloadBlob(blob, fileName);
+      kernel.notify(
+        'Workspace exported',
+        `Downloaded ${fileName} (${formatBytes(blob.size)}) with files, notes, bookmarks, and theme.`,
+        'success',
+        'settings',
+      );
+    } catch (err) {
+      kernel.notify(
+        'Export failed',
+        err instanceof Error ? err.message : String(err),
+        'error',
+        'settings',
+      );
+    } finally {
+      setExportingBundle(false);
+    }
+  };
+
+  const handleSelectWorkspaceFile = async (file: File) => {
+    try {
+      const parsed = await parseWorkspaceBundle(file, settings);
+      setPendingBundle(parsed);
+    } catch (err) {
+      kernel.notify(
+        'Invalid .akos file',
+        err instanceof Error ? err.message : String(err),
+        'error',
+        'settings',
+      );
+    }
+  };
+
+  const confirmImportWorkspace = async () => {
+    if (!pendingBundle) return;
+    setImportingBundle(true);
+    try {
+      await kernel.vfs.importSnapshot(pendingBundle.vfs);
+      await kernel.updateSettings(pendingBundle.settings);
+      saveStickyNotes(pendingBundle.stickyNotes);
+      window.dispatchEvent(new CustomEvent('akos:sticky-notes-sync'));
+      saveBookmarks(pendingBundle.bookmarks);
+      saveHistory(pendingBundle.history);
+      if (pendingBundle.terminalPrefs.fontSize) {
+        localStorage.setItem('akos_term_font_size', pendingBundle.terminalPrefs.fontSize);
+      }
+      if (pendingBundle.terminalPrefs.fontFamily) {
+        localStorage.setItem('akos_term_font_family', pendingBundle.terminalPrefs.fontFamily);
+      }
+      if (pendingBundle.terminalPrefs.scheme) {
+        localStorage.setItem('akos_term_scheme', pendingBundle.terminalPrefs.scheme);
+        window.dispatchEvent(
+          new CustomEvent('akos:terminal-scheme', { detail: pendingBundle.terminalPrefs.scheme }),
+        );
+      }
+      kernel.notify(
+        'Workspace imported',
+        `Restored "${pendingBundle.manifest.name}" (${pendingBundle.manifest.counts.files} files, ${pendingBundle.manifest.counts.stickyNotes} notes, ${pendingBundle.manifest.counts.bookmarks} bookmarks).`,
+        'success',
+        'settings',
+      );
+      setPendingBundle(null);
+    } catch (err) {
+      kernel.notify(
+        'Import failed',
+        err instanceof Error ? err.message : String(err),
+        'error',
+        'settings',
+      );
+    } finally {
+      setImportingBundle(false);
     }
   };
 
@@ -831,6 +942,46 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
 
             <div className="setting-row">
               <div>
+                <div className="setting-row__title">Shareable Workspace (.akos)</div>
+                <div className="setting-row__desc">
+                  Bundle your files, sticky notes, browser bookmarks, theme, shortcuts, and Terminal preferences into one compressed portable `.akos` file.
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={exportingBundle}
+                  onClick={() => void handleExportWorkspace()}
+                >
+                  <Package size={14} />
+                  <span>{exportingBundle ? 'Packing…' : 'Export .akos'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={importingBundle}
+                  onClick={() => bundleImportRef.current?.click()}
+                >
+                  <Upload size={14} />
+                  <span>Import .akos</span>
+                </button>
+                <input
+                  ref={bundleImportRef}
+                  type="file"
+                  accept=".akos,application/zip,application/octet-stream"
+                  hidden
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleSelectWorkspaceFile(f);
+                    e.target.value = '';
+                  }}
+                />
+              </div>
+            </div>
+
+            <div className="setting-row">
+              <div>
                 <div className="setting-row__title">Export VFS Backup</div>
                 <div className="setting-row__desc">Download every file and directory as a JSON snapshot.</div>
               </div>
@@ -1012,6 +1163,68 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
       )}
 
       {showDiag && <DiagnosticsModal onClose={() => setShowDiag(false)} />}
+      {pendingBundle &&
+        createPortal(
+          <div className="modal-backdrop" onPointerDown={() => !importingBundle && setPendingBundle(null)}>
+            <div
+              className="akos-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-label="Import AKOS workspace"
+              onPointerDown={(e) => e.stopPropagation()}
+            >
+              <div className="akos-modal__head">
+                <Package size={24} />
+                <div>
+                  <h3>Import .akos Workspace?</h3>
+                  <p>
+                    &ldquo;{pendingBundle.manifest.name}&rdquo; ·{' '}
+                    {new Date(pendingBundle.manifest.createdAt).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+              <div className="muted small" style={{ lineHeight: 1.65 }}>
+                <div>
+                  Files &amp; folders:{' '}
+                  <strong>
+                    {pendingBundle.manifest.counts.files} files, {pendingBundle.manifest.counts.dirs}{' '}
+                    dirs
+                  </strong>
+                </div>
+                <div>
+                  Sticky notes: <strong>{pendingBundle.manifest.counts.stickyNotes}</strong> ·
+                  Bookmarks: <strong>{pendingBundle.manifest.counts.bookmarks}</strong>
+                </div>
+                <div>
+                  Theme: <strong>{pendingBundle.manifest.theme}</strong> · Wallpaper:{' '}
+                  <strong>{pendingBundle.manifest.wallpaper}</strong>
+                </div>
+                <div style={{ marginTop: 6 }}>
+                  Importing replaces your current AKOS files, sticky notes, bookmarks, and preferences.
+                </div>
+              </div>
+              <div className="akos-modal__actions">
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => setPendingBundle(null)}
+                  disabled={importingBundle}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  onClick={() => void confirmImportWorkspace()}
+                  disabled={importingBundle}
+                >
+                  {importingBundle ? 'Importing…' : 'Import Workspace'}
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body,
+        )}
     </div>
   );
 }
