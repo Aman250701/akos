@@ -5,6 +5,7 @@ import { LinuxVmManager } from './linuxVm';
 import { unmountLocalFolder } from './localMount';
 import { ProcessManager } from './processManager';
 import { clearAllRevisions } from './revisions';
+import { clearOpfsVmState } from './vmOpfs';
 import { applyThemeToDocument, DEFAULT_SETTINGS, mergeSettingsPatch } from './theme';
 import { computeTiledLayout } from './tiling';
 import type {
@@ -1171,6 +1172,7 @@ export class AkosKernel {
     this.showDesktopSavedIds = [];
     unmountLocalFolder();
     await clearAllRevisions();
+    await clearOpfsVmState();
     try {
       for (const key of [
         'akos_editor_tabs_v1',

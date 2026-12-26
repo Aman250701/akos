@@ -207,19 +207,25 @@ export function LinuxConsole({
             className={`pill pill--${vm.status === 'running' ? 'ok' : 'amber'}`}
             title={
               vm.status === 'running'
-                ? vm.bootMode === 'snapshot'
-                  ? 'Alpine Linux 3.25 restored from pre-booted snapshot'
-                  : 'Alpine Linux 3.25 live VM'
-                : vm.bootMode === 'snapshot'
-                  ? 'Restoring snapshot…'
-                  : 'Booting Alpine Linux…'
+                ? vm.bootMode === 'opfs'
+                  ? 'Alpine Linux 3.25 restored from your saved OPFS state (keeps installed packages)'
+                  : vm.bootMode === 'snapshot'
+                    ? 'Alpine Linux 3.25 restored from pre-booted snapshot'
+                    : 'Alpine Linux 3.25 live VM'
+                : vm.bootMode === 'opfs'
+                  ? 'Restoring saved OPFS state…'
+                  : vm.bootMode === 'snapshot'
+                    ? 'Restoring snapshot…'
+                    : 'Booting Alpine Linux…'
             }
           >
             {vm.status === 'running'
-              ? vm.bootMode === 'snapshot'
-                ? '3.25 · fast'
-                : '3.25 Live'
-              : vm.bootMode === 'snapshot'
+              ? vm.bootMode === 'opfs'
+                ? '3.25 · saved'
+                : vm.bootMode === 'snapshot'
+                  ? '3.25 · fast'
+                  : '3.25 Live'
+              : vm.bootMode === 'snapshot' || vm.bootMode === 'opfs'
                 ? 'Restoring…'
                 : 'Booting…'}
           </span>
@@ -584,6 +590,22 @@ export function LinuxConsole({
                 label: 'Pull Linux Files to AKOS',
                 disabled: vm.status !== 'running',
                 onSelect: () => void kernel.linux.pullGuestToVfs(),
+              },
+              {
+                id: 'save-opfs',
+                label: vm.savingState ? 'Saving VM state…' : 'Save VM State (OPFS)',
+                disabled: vm.status !== 'running' || vm.savingState || !vm.opfsSupported,
+                dividerBefore: true,
+                onSelect: () => void kernel.linux.saveStateToOpfs(),
+              },
+              {
+                id: 'reset-opfs',
+                label: vm.opfsSavedAt
+                  ? `Reset Saved VM State (${(vm.opfsBytes / (1024 * 1024)).toFixed(1)} MB)`
+                  : 'Reset Saved VM State',
+                disabled: !vm.opfsSavedAt || vm.savingState,
+                danger: Boolean(vm.opfsSavedAt),
+                onSelect: () => void kernel.linux.resetOpfsState(),
               },
               {
                 id: 'diag',

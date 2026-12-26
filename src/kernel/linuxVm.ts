@@ -24,6 +24,13 @@ import {
   loadCachedSnapshotBuffer,
   type VmSnapshotMeta,
 } from './vmSnapshot';
+import {
+  clearOpfsVmState,
+  getOpfsVmStateInfo,
+  isOpfsSupported,
+  loadOpfsVmState,
+  saveOpfsVmState,
+} from './vmOpfs';
 
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
 export type LinuxDistro = 'alpine';
@@ -92,8 +99,12 @@ export interface LinuxVmSnapshot {
   apkState: ApkIndexState;
   relayHealth: RelayHealthState;
   syncError: string | null;
-  bootMode: 'snapshot' | 'cold' | null;
+  bootMode: 'opfs' | 'snapshot' | 'cold' | null;
   snapshotCached: boolean;
+  opfsSupported: boolean;
+  opfsSavedAt: number | null;
+  opfsBytes: number;
+  savingState: boolean;
   syncLog: SyncLogEntry[];
 }
 
@@ -362,6 +373,10 @@ export class LinuxVmManager {
     syncError: null,
     bootMode: null,
     snapshotCached: false,
+    opfsSupported: isOpfsSupported(),
+    opfsSavedAt: null,
+    opfsBytes: 0,
+    savingState: false,
     syncLog: [],
   };
 
@@ -747,7 +762,63 @@ export class LinuxVmManager {
     }
   }
 
+  async refreshOpfsInfo(): Promise<void> {
+    const info = await getOpfsVmStateInfo();
+    this.setState({
+      opfsSupported: info.supported,
+      opfsSavedAt: info.exists ? info.savedAt : null,
+      opfsBytes: info.exists ? info.storedBytes : 0,
+    });
+  }
+
+  async saveStateToOpfs(): Promise<boolean> {
+    const emu = this.emulator;
+    if (!emu || this.state.status !== 'running' || this.state.savingState) {
+      return false;
+    }
+    this.setState({ savingState: true, progressText: 'Snapshotting Alpine VM state…' });
+    try {
+      const rawState = await emu.save_state();
+      const meta = await saveOpfsVmState(rawState, (text) => {
+        this.setState({ progressText: text });
+      });
+      this.setState({
+        opfsSavedAt: meta.savedAt,
+        opfsBytes: meta.storedBytes,
+        savingState: false,
+        progressText: '',
+      });
+      const mb = (meta.storedBytes / (1024 * 1024)).toFixed(1);
+      this.onNotify(
+        'VM state saved (OPFS)',
+        `Saved ${mb} MB locally. Installed apk packages and shell state will persist across refreshes.`,
+        'success',
+      );
+      return true;
+    } catch (err) {
+      logDiagnostic('vm:opfs-save', err);
+      this.setState({ savingState: false, progressText: '' });
+      this.onNotify(
+        'Failed to save VM state',
+        err instanceof Error ? err.message : String(err),
+        'error',
+      );
+      return false;
+    }
+  }
+
+  async resetOpfsState(): Promise<void> {
+    await clearOpfsVmState();
+    this.setState({ opfsSavedAt: null, opfsBytes: 0 });
+    this.onNotify(
+      'Saved VM state cleared',
+      'Next boot will restore the clean Alpine 3.25 snapshot.',
+      'info',
+    );
+  }
+
   async checkAssets(force = false): Promise<Record<LinuxDistro, boolean>> {
+    void this.refreshOpfsInfo();
     if (!force && this.state.assetsReady !== null) {
       return this.state.assetsReady;
     }
@@ -783,7 +854,7 @@ export class LinuxVmManager {
     return this.assetsPromise;
   }
 
-  async start(opts?: { skipSnapshot?: boolean }): Promise<void> {
+  async start(opts?: { skipSnapshot?: boolean; skipOpfs?: boolean }): Promise<void> {
     if (this.state.status === 'booting' || this.state.status === 'running') {
       return;
     }
@@ -819,10 +890,30 @@ export class LinuxVmManager {
     });
     this.bootHadNet = Boolean(relayUrl);
 
-    // Try cached/available snapshot FIRST so snapshot boots skip redundant kernel/initrd HEAD probes
+    // 1) Try user-saved OPFS VM state first (preserves installed apk packages across refreshes)
     let snapshotMeta: VmSnapshotMeta | null = null;
     let snapshotData: { buffer: ArrayBuffer; fromCache: boolean } | null = null;
-    if (!opts?.skipSnapshot) {
+    let usedOpfs = false;
+    if (!opts?.skipSnapshot && !opts?.skipOpfs) {
+      try {
+        const opfs = await loadOpfsVmState((text) => {
+          this.setState({ progressText: text });
+        });
+        if (opfs) {
+          snapshotData = { buffer: opfs.buffer, fromCache: true };
+          usedOpfs = true;
+          this.setState({
+            opfsSavedAt: opfs.meta.savedAt,
+            opfsBytes: opfs.meta.storedBytes,
+          });
+        }
+      } catch (err) {
+        logDiagnostic('vm:opfs-attempt', err);
+      }
+    }
+
+    // 2) Fall back to cached/available base snapshot so snapshot boots skip redundant HEAD probes
+    if (!snapshotData && !opts?.skipSnapshot) {
       try {
         snapshotMeta = await fetchSnapshotMeta();
         if (snapshotMeta) {
@@ -850,7 +941,7 @@ export class LinuxVmManager {
 
     const usedSnapshot = Boolean(snapshotData);
     this.setState({
-      bootMode: usedSnapshot ? 'snapshot' : 'cold',
+      bootMode: usedOpfs ? 'opfs' : usedSnapshot ? 'snapshot' : 'cold',
       snapshotCached: Boolean(snapshotData?.fromCache),
     });
 
@@ -943,8 +1034,13 @@ export class LinuxVmManager {
             await emulator.restore_state(snapshotData.buffer);
             await emulator.run();
           } catch (err) {
-            logDiagnostic('vm:snapshot-restore', err);
-            await clearCachedSnapshot(snapshotMeta);
+            logDiagnostic(usedOpfs ? 'vm:opfs-restore' : 'vm:snapshot-restore', err);
+            if (usedOpfs) {
+              await clearOpfsVmState();
+              this.setState({ opfsSavedAt: null, opfsBytes: 0 });
+            } else {
+              await clearCachedSnapshot(snapshotMeta);
+            }
             try {
               await emulator.destroy();
             } catch {
@@ -961,11 +1057,13 @@ export class LinuxVmManager {
               snapshotCached: false,
             });
             this.onNotify(
-              'Snapshot restore failed',
-              'Cleared cached snapshot and falling back to normal Alpine boot.',
+              usedOpfs ? 'Saved OPFS state invalid' : 'Snapshot restore failed',
+              usedOpfs
+                ? 'Cleared saved OPFS state and falling back to clean Alpine snapshot.'
+                : 'Cleared cached snapshot and falling back to normal Alpine boot.',
               'warning',
             );
-            void this.start({ skipSnapshot: true });
+            void this.start(usedOpfs ? { skipOpfs: true } : { skipSnapshot: true });
             return;
           }
         }
@@ -1001,9 +1099,11 @@ export class LinuxVmManager {
             }
             this.onNotify(
               'Alpine Linux 3.25 ready',
-              snapshotData?.fromCache
-                ? 'Restored instantly from cached snapshot.'
-                : 'Restored from pre-booted snapshot.',
+              usedOpfs
+                ? 'Restored your saved VM state from OPFS.'
+                : snapshotData?.fromCache
+                  ? 'Restored instantly from cached snapshot.'
+                  : 'Restored from pre-booted snapshot.',
               'success',
             );
           }, 220);

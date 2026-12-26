@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import {
   Activity,
   Cpu,
@@ -8,6 +8,7 @@ import {
   Monitor,
   Palette,
   RotateCcw,
+  Save,
   ShieldCheck,
   Trash2,
   Upload,
@@ -27,6 +28,7 @@ import {
   getSnapshotCacheInfo,
   type SnapshotCacheInfo,
 } from '../kernel/vmSnapshot';
+import { getOpfsVmStateInfo, type OpfsVmStateInfo } from '../kernel/vmOpfs';
 
 interface SettingsProps {
   settings: OsSettings;
@@ -55,7 +57,13 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
     persisted: boolean | null;
   }>({ usage: null, quota: null, persisted: null });
   const [vmCache, setVmCache] = useState<SnapshotCacheInfo | null>(null);
+  const [opfsInfo, setOpfsInfo] = useState<OpfsVmStateInfo | null>(null);
   const [clearingCache, setClearingCache] = useState(false);
+  const vmSnap = useSyncExternalStore(
+    kernel.linux.subscribe,
+    kernel.linux.getSnapshot,
+    kernel.linux.getSnapshot,
+  );
   const importRef = useRef<HTMLInputElement>(null);
   const wpInputRef = useRef<HTMLInputElement>(null);
 
@@ -81,10 +89,13 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
     void getSnapshotCacheInfo().then((info) => {
       if (!cancelled) setVmCache(info);
     });
+    void getOpfsVmStateInfo().then((info) => {
+      if (!cancelled) setOpfsInfo(info);
+    });
     return () => {
       cancelled = true;
     };
-  }, [section, vfsVersion]);
+  }, [section, vfsVersion, vmSnap.opfsSavedAt]);
 
   const handleClearVmCache = async () => {
     setClearingCache(true);
@@ -751,6 +762,49 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
                 <Trash2 size={14} />
                 <span>{clearingCache ? 'Clearing…' : 'Clear Cache'}</span>
               </button>
+            </div>
+
+            <div className="setting-row">
+              <div>
+                <div className="setting-row__title">Persistent VM State (OPFS)</div>
+                <div className="setting-row__desc">
+                  {opfsInfo === null
+                    ? 'Inspecting Origin Private File System…'
+                    : !opfsInfo.supported
+                      ? 'OPFS is not supported in this browser.'
+                      : opfsInfo.exists && opfsInfo.savedAt
+                        ? `Saved ${formatBytes(opfsInfo.storedBytes)} (${formatBytes(opfsInfo.rawBytes)} raw) on ${new Date(opfsInfo.savedAt).toLocaleString()}. Installed apk packages restore automatically on next boot.`
+                        : 'No saved VM state yet. Boot Alpine Linux, install packages (e.g. git, python3), then click Save State so they survive refreshes.'}
+                </div>
+              </div>
+              <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                <button
+                  type="button"
+                  className="btn btn--primary"
+                  disabled={vmSnap.status !== 'running' || vmSnap.savingState || !opfsInfo?.supported}
+                  onClick={() => {
+                    void kernel.linux.saveStateToOpfs().then(() => {
+                      void getOpfsVmStateInfo().then(setOpfsInfo);
+                    });
+                  }}
+                >
+                  <Save size={14} />
+                  <span>{vmSnap.savingState ? 'Saving…' : 'Save State'}</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  disabled={!opfsInfo?.exists || vmSnap.savingState}
+                  onClick={() => {
+                    void kernel.linux.resetOpfsState().then(() => {
+                      void getOpfsVmStateInfo().then(setOpfsInfo);
+                    });
+                  }}
+                >
+                  <Trash2 size={14} />
+                  <span>Reset</span>
+                </button>
+              </div>
             </div>
 
             <div className="setting-row">
