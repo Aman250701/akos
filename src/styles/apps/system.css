@@ -7,32 +7,56 @@
 
 .subtabs {
   display: flex;
-  gap: 4px;
-  padding: 8px 12px 0;
+  align-items: center;
+  gap: 2px;
+  min-height: 36px;
+  padding: 4px 12px 0;
   border-bottom: 1px solid var(--border-subtle);
+  background: var(--surface-sidebar);
 }
 
 .subtabs__btn {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 7px 12px;
+  height: 31px;
+  padding: 0 11px;
   border: 0;
   border-bottom: 2px solid transparent;
   background: transparent;
   color: var(--text-muted);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
+  white-space: nowrap;
+  transition: color 110ms ease, border-color 110ms ease;
+}
+
+.subtabs__btn:hover {
+  color: var(--text-primary);
 }
 
 .subtabs__btn.active {
-  color: var(--accent);
+  color: var(--accent-text);
   border-bottom-color: var(--accent);
+  font-weight: 600;
 }
 
 .tasks__pane {
   flex: 1;
   overflow: auto;
+}
+
+.tasks__filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 12px 8px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+.tasks__filter-input {
+  width: min(290px, 100%);
 }
 
 .tasks__perf {
@@ -72,7 +96,7 @@
 }
 
 .perf-card__label { font-weight: 600; font-size: 12.5px; }
-.perf-card__val { font-size: 16px; font-weight: 700; color: var(--accent); }
+.perf-card__val { font-size: 16px; font-weight: 700; color: var(--accent-text); }
 .perf-card__meta { font-size: 11px; color: var(--text-muted); }
 
 .sparkline {
@@ -160,15 +184,17 @@
 }
 
 .settings__section {
-  max-width: 540px;
+  max-width: 560px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
 }
 
 .settings__section h2 {
-  margin: 0 0 2px;
-  font-size: 18px;
+  margin: 0 0 4px;
+  font-size: 17px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
 
 .setting-row {
@@ -178,7 +204,7 @@
   flex-wrap: wrap;
   gap: 10px 14px;
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
 }
@@ -188,7 +214,7 @@
 
 .setting-block {
   padding: 12px 14px;
-  border-radius: 12px;
+  border-radius: var(--radius-md);
   background: var(--surface-card);
   border: 1px solid var(--border-subtle);
   display: flex;
@@ -196,62 +222,89 @@
   gap: 10px;
 }
 
+.theme-pack-grid {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+}
+
+@media (max-width: 680px) {
+  .theme-pack-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.theme-pack-grid .wp-card__preview {
+  height: 44px;
+}
+
 .accent-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 7px;
 }
 
 .accent-chip {
   padding: 7px 10px;
-  border-radius: 9px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-subtle);
   background: var(--surface-input);
   display: flex;
   align-items: center;
   gap: 7px;
   font-size: 12px;
+  transition: border-color 110ms ease, background 110ms ease;
 }
 
 .accent-chip.active {
-  border-color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 55%, transparent);
   background: var(--accent-soft);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
 .accent-chip__dot {
-  width: 12px;
-  height: 12px;
+  width: 11px;
+  height: 11px;
   border-radius: 50%;
 }
 
 .wallpaper-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 9px;
+  gap: 8px;
 }
 
 .wp-card {
-  padding: 5px;
-  border-radius: 11px;
-  border: 2px solid transparent;
+  padding: 4px;
+  border-radius: var(--radius-md);
+  border: 1.5px solid var(--border-subtle);
   background: var(--surface-input);
   text-align: left;
+  transition: border-color 120ms ease, background 120ms ease;
+}
+
+.wp-card:hover {
+  border-color: var(--border-strong);
 }
 
 .wp-card.active {
   border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent-soft);
 }
 
 .wp-card__preview {
-  height: 54px;
+  height: 52px;
   border-radius: 7px;
 }
 
 .wp-card__label {
-  padding: 5px 3px 2px;
+  padding: 5px 4px 2px;
   font-size: 11px;
   font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .toggle {

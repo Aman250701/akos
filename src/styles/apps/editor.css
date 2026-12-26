@@ -8,8 +8,9 @@
 .editor__toolbar {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 6px 8px;
+  gap: 4px;
+  min-height: var(--toolbar-h);
+  padding: 5px 8px;
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -26,9 +27,10 @@
 
 .editor__tabs {
   display: flex;
-  align-items: center;
+  align-items: flex-end;
   gap: 2px;
-  padding: 4px 8px 0;
+  height: var(--tabbar-h);
+  padding: 0 8px;
   background: var(--surface-sidebar);
   border-bottom: 1px solid var(--border-subtle);
   overflow-x: auto;
@@ -39,7 +41,8 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 5px 10px;
+  height: 27px;
+  padding: 0 10px;
   border-radius: 7px 7px 0 0;
   font-size: 11.5px;
   color: var(--text-muted);
@@ -47,6 +50,7 @@
   white-space: nowrap;
   border: 1px solid transparent;
   border-bottom: 0;
+  transition: background 110ms ease, color 110ms ease;
 }
 
 .editor__tab:hover {
@@ -90,13 +94,20 @@
 }
 
 .tool-btn--run {
-  background: rgba(52, 211, 153, 0.14);
-  border-color: rgba(52, 211, 153, 0.4);
-  color: var(--ok);
+  background: rgba(52, 211, 153, 0.13);
+  border-color: rgba(52, 211, 153, 0.34);
+  color: #6ee7b7;
 }
 
-.tool-btn--run:hover {
-  background: rgba(52, 211, 153, 0.24);
+.tool-btn--run:hover:not(:disabled) {
+  background: rgba(52, 211, 153, 0.22);
+  color: #a7f3d0;
+}
+
+:root[data-theme='light'] .tool-btn--run {
+  color: #047857;
+  background: rgba(16, 185, 129, 0.11);
+  border-color: rgba(16, 185, 129, 0.32);
 }
 
 .cm-host {
@@ -317,7 +328,7 @@
 }
 
 .editor-tree__item--active {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -377,7 +388,7 @@
 }
 
 .md-preview h1 { margin: 0 0 10px; font-size: 22px; }
-.md-preview h2 { margin: 20px 0 8px; font-size: 16px; color: var(--accent); }
+.md-preview h2 { margin: 20px 0 8px; font-size: 16px; color: var(--accent-text); }
 .md-preview h3 { margin: 14px 0 6px; font-size: 14px; }
 .md-preview p { margin: 0 0 10px; color: var(--text-secondary); }
 .md-preview ul { margin: 0 0 12px; padding-left: 20px; color: var(--text-secondary); }

@@ -5,7 +5,7 @@
 }
 
 .explorer__sidebar {
-  width: 148px;
+  width: 168px;
   flex-shrink: 0;
   padding: 10px 8px;
   background: var(--surface-sidebar);
@@ -17,9 +17,9 @@
 }
 
 .explorer__sidebar-title {
-  padding: 4px 8px 6px;
-  font-size: 10.5px;
-  font-weight: 700;
+  padding: 6px 9px 4px;
+  font-size: 10px;
+  font-weight: 600;
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--text-muted);
@@ -29,7 +29,7 @@
   width: 100%;
   border: 0;
   border-radius: var(--radius-sm);
-  padding: 7px 9px;
+  padding: 6px 9px;
   background: transparent;
   color: var(--text-secondary);
   display: flex;
@@ -37,15 +37,18 @@
   gap: 8px;
   font-size: 12.5px;
   text-align: left;
+  white-space: nowrap;
+  transition: background 110ms ease, color 110ms ease;
 }
 
 .explorer__place:hover {
   background: var(--surface-hover);
+  color: var(--text-primary);
 }
 
 .explorer__place--active {
   background: var(--accent-soft);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 
@@ -60,8 +63,9 @@
 .explorer__actions {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
+  gap: 5px;
+  min-height: var(--toolbar-h);
+  padding: 5px 10px;
   border-bottom: 1px solid var(--border-subtle);
   flex-wrap: nowrap;
   overflow-x: auto;
@@ -243,7 +247,21 @@
   pointer-events: none;
 }
 
-.explorer__status,
+.explorer__status {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: var(--statusbar-h);
+  flex-shrink: 0;
+  padding: 0 12px;
+  font-size: 11px;
+  background: var(--surface-sidebar);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+}
+
 .editor__large-banner {
   display: flex;
   align-items: center;
@@ -251,8 +269,8 @@
   flex-wrap: wrap;
   padding: 6px 12px;
   font-size: 11.5px;
-  background: rgba(251, 191, 36, 0.12);
-  border-bottom: 1px solid rgba(251, 191, 36, 0.3);
+  background: rgba(251, 191, 36, 0.11);
+  border-bottom: 1px solid rgba(251, 191, 36, 0.28);
   color: var(--text-primary);
 }
 
@@ -304,7 +322,8 @@
 }
 
 .editor__status {
-  height: 26px;
+  height: var(--statusbar-h);
+  flex-shrink: 0;
   padding: 0 12px;
   border-top: 1px solid var(--border-subtle);
   background: var(--surface-sidebar);
@@ -312,7 +331,7 @@
   align-items: center;
   justify-content: space-between;
   font-size: 11px;
-  color: var(--text-secondary);
+  color: var(--text-muted);
 }
 
 /* ── Explorer Preview Pane & Archive Modal ────────────────── */
@@ -427,11 +446,6 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-}
-
-.icon-btn--active {
-  background: var(--accent-soft);
-  color: var(--accent);
 }
 
 .archive-modal {

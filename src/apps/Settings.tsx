@@ -292,10 +292,10 @@ export function Settings({ settings, vfsVersion, initialSection }: SettingsProps
 
             <div className="setting-block">
               <div className="setting-row__title">Theme Packs</div>
-              <div className="setting-row__desc" style={{ marginBottom: 6 }}>
+              <div className="setting-row__desc">
                 Apply wallpaper, accent color, color mode, and Terminal theme in one click.
               </div>
-              <div className="wallpaper-grid">
+              <div className="theme-pack-grid">
                 {THEME_PACKS.map((pack) => {
                   const active =
                     settings.theme === pack.theme &&

@@ -719,7 +719,7 @@ export function Terminal({ win }: TerminalProps) {
         <Suspense
           fallback={
             <div className="app-loading app-loading--dark" role="status">
-              <span className="app-loading__dot" />
+              <span className="app-loading__spinner" aria-hidden="true" />
               <span>Loading Linux console…</span>
             </div>
           }

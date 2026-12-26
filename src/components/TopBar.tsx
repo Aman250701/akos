@@ -1,5 +1,5 @@
 import { memo, useEffect, useState } from 'react';
-import { Activity, Bell, BellOff, Cpu, LayoutGrid, Maximize2, Minimize2, MonitorDown, Moon, Search, Sun, WifiOff } from 'lucide-react';
+import { Bell, BellOff, Cpu, LayoutGrid, Maximize2, Minimize2, MonitorDown, Moon, Search, Sun, WifiOff } from 'lucide-react';
 import { getAppManifest } from '../kernel/appRegistry';
 import { kernel } from '../kernel/kernel';
 import {
@@ -197,36 +197,26 @@ export const TopBar = memo(function TopBar({
       <div className="top-bar__right">
         <button
           type="button"
-          className="top-bar__chip top-bar__desktop-only"
-          onClick={() => kernel.openApp('tasks')}
-          title="Open Task Manager"
-        >
-          <Activity size={12} />
-          <span>{processCount}</span>
-        </button>
-
-        <button
-          type="button"
           className={`top-bar__chip top-bar__perf top-bar__desktop-only ${cpuPct >= 85 ? 'is-hot' : cpuPct >= 60 ? 'is-warm' : ''}`}
           onClick={() => kernel.openApp('tasks', { section: 'status' })}
-          title={`Live AKOS main-thread CPU: ${cpuPct}%${
+          title={`${processCount} running processes · Main-thread CPU: ${cpuPct}%${
             heapBytes
               ? ` · JS Heap: ${formatRamCompact(heapBytes.used)} / ${formatRamCompact(heapBytes.limit)}`
-              : ' · JS Heap API unavailable in this browser'
-          }${vmRamMb ? ` · Alpine VM alloc: ${vmRamMb}M` : ''} — Click to open Task Manager`}
+              : ' · JS Heap API unavailable'
+          }${vmRamMb ? ` · Alpine VM alloc: ${vmRamMb}M` : ''} — Click for Task Manager`}
           aria-label={`CPU ${cpuPct} percent, RAM ${
             heapBytes ? formatRamCompact(heapBytes.used) : vmRamMb ? `${vmRamMb}M VM` : 'unavailable'
-          }`}
+          }, ${processCount} processes`}
         >
           <Cpu size={12} />
-          <span className="top-bar__perf-val">CPU {cpuPct}%</span>
+          <span className="top-bar__perf-val">{cpuPct}%</span>
           <span className="top-bar__perf-dot">·</span>
           <span className="top-bar__perf-val">
             {heapBytes
-              ? `RAM ${formatRamCompact(heapBytes.used)}`
+              ? formatRamCompact(heapBytes.used)
               : vmRamMb
-                ? `VM ${vmRamMb}M`
-                : 'RAM —'}
+                ? `${vmRamMb}M`
+                : '—'}
           </span>
         </button>
 

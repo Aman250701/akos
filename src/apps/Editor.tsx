@@ -1,26 +1,21 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  ArrowLeftRight,
   Code2,
   Columns2,
-  Download,
   ExternalLink,
   Eye,
   FilePlus2,
   FolderOpen,
   FolderPlus,
   Globe,
-  Hash,
-  History,
+  MoreHorizontal,
   PanelLeft,
   PenLine,
   Play,
   Plus,
   RotateCcw,
   Save,
-  Search,
   Terminal as TerminalIcon,
-  WrapText,
   X,
 } from 'lucide-react';
 
@@ -30,6 +25,7 @@ const LinuxConsole = lazy(() =>
 import { CodeMirrorEditor, type CodeMirrorHandle } from '../components/CodeMirrorEditor';
 import { detectLanguageLabel } from '../components/codeLanguages';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { ContextMenu } from '../components/ContextMenu';
 import { DiffModal } from '../components/DiffModal';
 import { computeLineDiff } from './editor/diff';
 import { EditorTreeBranch } from './editor/EditorTreeBranch';
@@ -48,7 +44,7 @@ import {
   saveFileRevision,
   type FileRevision,
 } from '../kernel/revisions';
-import type { WindowState } from '../kernel/types';
+import type { ContextMenuEntry, WindowState } from '../kernel/types';
 import { basename, dirname, downloadBlob, joinPath, normalizePath } from '../kernel/vfs';
 
 interface EditorProps {
@@ -257,6 +253,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
   const [confirmCloseWindow, setConfirmCloseWindow] = useState(false);
   const [showOpen, setShowOpen] = useState(false);
   const [showSaveAs, setShowSaveAs] = useState(false);
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   const [saveAsInput, setSaveAsInput] = useState(
     win.launchArgs?.filePath ?? '/home/user/Documents/note.md',
   );
@@ -842,19 +839,6 @@ export function Editor({ win, vfsVersion }: EditorProps) {
         </button>
         <button
           type="button"
-          className={`tool-btn ${showQuickOpen ? 'tool-btn--active' : ''}`}
-          onClick={() => {
-            setQuickQuery('');
-            setQuickIdx(0);
-            setShowQuickOpen((v) => !v);
-          }}
-          title="Quick open file (Ctrl+P)"
-        >
-          <Search size={13} />
-          <span>Go</span>
-        </button>
-        <button
-          type="button"
           className={`tool-btn ${isDirty ? 'tool-btn--primary' : ''}`}
           onClick={() => void saveTab()}
           title="Save active file (Ctrl+S)"
@@ -862,28 +846,6 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           <Save size={14} />
           <span>Save</span>
         </button>
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={() => {
-            setSaveAsInput(activeTab?.filePath ?? joinPath('/home/user/Documents', 'untitled.md'));
-            setShowSaveAs((v) => !v);
-            setShowOpen(false);
-          }}
-        >
-          <span>Save As</span>
-        </button>
-        {activeTab?.viewMode !== 'preview' && (
-          <button
-            type="button"
-            className="tool-btn"
-            onClick={() => cmRef.current?.openSearch()}
-            title="Find & Replace (Ctrl+F)"
-          >
-            <Search size={13} />
-            <span>Find</span>
-          </button>
-        )}
         {runnableCmd && (
           <button
             type="button"
@@ -892,7 +854,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
             title="Save, sync, and execute inside the Linux VM"
           >
             <Play size={13} />
-            <span>Run in Linux</span>
+            <span>Run</span>
           </button>
         )}
         {activeTab?.filePath && !isLocalPath(activeTab.filePath) && /\.html?$/i.test(activeTab.filePath) && (
@@ -921,82 +883,7 @@ export function Editor({ win, vfsVersion }: EditorProps) {
             </button>
           </>
         )}
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={() => {
-            const base = activeName.replace(/\.[^.]+$/, '') || 'note';
-            const htmlDoc = markdownToStandaloneHtml(base, content);
-            downloadBlob(new Blob([htmlDoc], { type: 'text/html;charset=utf-8' }), `${base}.html`);
-            kernel.notify('Exported HTML', `Downloaded ${base}.html.`, 'success', 'editor');
-          }}
-          title="Export this note as a standalone offline .html page"
-        >
-          <Download size={13} />
-          <span>HTML</span>
-        </button>
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={() => setShowDiff(true)}
-          title="Compare two files side by side"
-        >
-          <ArrowLeftRight size={13} />
-          <span>Compare</span>
-        </button>
         <div className="explorer__spacer" />
-        {activeTab?.filePath && !isLocalPath(activeTab.filePath) && (
-          <button
-            type="button"
-            className={`tool-btn ${showHistory ? 'tool-btn--active' : ''}`}
-            onClick={() => {
-              setShowHistory((v) => !v);
-              setShowOpen(false);
-              setShowSaveAs(false);
-            }}
-            title="View file revision history"
-          >
-            <History size={13} />
-            <span>History</span>
-          </button>
-        )}
-        <button
-          type="button"
-          className={`tool-btn ${autosave ? 'tool-btn--active' : ''}`}
-          onClick={toggleAutosave}
-          title="Auto-save VFS files 1s after you stop typing"
-        >
-          <span>{autosave ? 'Autosave On' : 'Autosave'}</span>
-        </button>
-        <button
-          type="button"
-          className={`tool-btn ${showLineNumbers ? 'tool-btn--active' : ''}`}
-          onClick={() => updatePrefs({ showLineNumbers: !showLineNumbers })}
-          title="Toggle line numbers"
-          aria-label="Toggle line numbers"
-          aria-pressed={showLineNumbers}
-        >
-          <Hash size={13} />
-        </button>
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={() => updatePrefs({ tabSize: tabSize === 2 ? 4 : 2 })}
-          title={`Indentation: ${tabSize} spaces (click to switch)`}
-          aria-label={`Tab size ${tabSize} spaces`}
-        >
-          <span className="mono">{tabSize}sp</span>
-        </button>
-        <button
-          type="button"
-          className={`tool-btn ${wrap ? 'tool-btn--active' : ''}`}
-          onClick={() => updatePrefs({ wrap: !wrap })}
-          title="Toggle line wrap"
-          aria-label="Toggle line wrap"
-          aria-pressed={wrap}
-        >
-          <WrapText size={14} />
-        </button>
         {isMarkdown && (
           <div className="seg-toggle" role="group" aria-label="Markdown view mode">
             <button
@@ -1035,8 +922,18 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           <TerminalIcon size={13} />
           <span>Terminal</span>
         </button>
-        <button type="button" className="tool-btn" onClick={exportToHost} title="Download to PC">
-          <Download size={14} />
+        <button
+          type="button"
+          className={`tool-btn ${moreMenu ? 'tool-btn--active' : ''}`}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMoreMenu({ x: rect.right - 210, y: rect.bottom + 4 });
+          }}
+          title="More editor actions & preferences"
+          aria-label="More editor actions"
+          aria-expanded={Boolean(moreMenu)}
+        >
+          <MoreHorizontal size={15} />
         </button>
       </div>
 
@@ -1417,6 +1314,111 @@ export function Editor({ win, vfsVersion }: EditorProps) {
           {langLabel} · {tabSize}sp · Ln {linesCount} · {wordsCount}w · {content.length}c
         </span>
       </footer>
+
+      {moreMenu && (() => {
+        const entries: ContextMenuEntry[] = [
+          {
+            id: 'quick-open',
+            label: 'Quick Open File…',
+            shortcut: 'Ctrl+P',
+            onSelect: () => {
+              setQuickQuery('');
+              setQuickIdx(0);
+              setShowQuickOpen((v) => !v);
+            },
+          },
+          {
+            id: 'save-as',
+            label: 'Save As…',
+            onSelect: () => {
+              setSaveAsInput(activeTab?.filePath ?? joinPath('/home/user/Documents', 'untitled.md'));
+              setShowSaveAs(true);
+              setShowOpen(false);
+            },
+          },
+          ...(activeTab?.viewMode !== 'preview'
+            ? [
+                {
+                  id: 'find',
+                  label: 'Find & Replace',
+                  shortcut: 'Ctrl+F',
+                  onSelect: () => cmRef.current?.openSearch(),
+                },
+              ]
+            : []),
+          {
+            id: 'compare',
+            label: 'Compare Files (Diff)…',
+            dividerBefore: true,
+            onSelect: () => setShowDiff(true),
+          },
+          ...(activeTab?.filePath && !isLocalPath(activeTab.filePath)
+            ? [
+                {
+                  id: 'history',
+                  label: showHistory ? 'Hide Revision History' : 'Revision History',
+                  checked: showHistory,
+                  onSelect: () => {
+                    setShowHistory((v) => !v);
+                    setShowOpen(false);
+                    setShowSaveAs(false);
+                  },
+                },
+              ]
+            : []),
+          {
+            id: 'export-html',
+            label: 'Export as Standalone HTML',
+            dividerBefore: true,
+            onSelect: () => {
+              const base = activeName.replace(/\.[^.]+$/, '') || 'note';
+              const htmlDoc = markdownToStandaloneHtml(base, content);
+              downloadBlob(
+                new Blob([htmlDoc], { type: 'text/html;charset=utf-8' }),
+                `${base}.html`,
+              );
+              kernel.notify('Exported HTML', `Downloaded ${base}.html.`, 'success', 'editor');
+            },
+          },
+          {
+            id: 'download',
+            label: 'Download to PC',
+            onSelect: exportToHost,
+          },
+          {
+            id: 'autosave',
+            label: 'Autosave',
+            checked: autosave,
+            dividerBefore: true,
+            onSelect: toggleAutosave,
+          },
+          {
+            id: 'line-numbers',
+            label: 'Line Numbers',
+            checked: showLineNumbers,
+            onSelect: () => updatePrefs({ showLineNumbers: !showLineNumbers }),
+          },
+          {
+            id: 'word-wrap',
+            label: 'Word Wrap',
+            checked: wrap,
+            onSelect: () => updatePrefs({ wrap: !wrap }),
+          },
+          {
+            id: 'tab-size',
+            label: `Indentation: ${tabSize} spaces`,
+            onSelect: () => updatePrefs({ tabSize: tabSize === 2 ? 4 : 2 }),
+          },
+        ];
+        return (
+          <ContextMenu
+            x={moreMenu.x}
+            y={moreMenu.y}
+            entries={entries}
+            onClose={() => setMoreMenu(null)}
+          />
+        );
+      })()}
 
       {showDiff && (
         <DiffModal

@@ -140,8 +140,8 @@ export function TaskManager({ vfsVersion, initialSection }: TaskManagerProps) {
 
       {tab === 'processes' && (
         <div className="tasks__pane">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 6, marginBottom: 8 }}>
-            <div className="web-viewer__form" style={{ maxWidth: 280, height: 28, borderRadius: 8 }}>
+          <div className="tasks__filter-bar">
+            <div className="app-input tasks__filter-input">
               <Search size={12} />
               <input
                 type="text"
@@ -151,26 +151,34 @@ export function TaskManager({ vfsVersion, initialSection }: TaskManagerProps) {
                 aria-label="Filter processes"
               />
             </div>
-            <span className="muted small" style={{ marginLeft: 'auto' }}>
-              Showing {procs.length} of {procsRaw.length}
+            <span className="muted small">
+              {procs.length} of {procsRaw.length}
             </span>
           </div>
           <table className="data-table">
             <thead>
               <tr>
-                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('pid')}>
-                  PID {sortBy === 'pid' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                <th>
+                  <button type="button" className="sort-th" onClick={() => toggleSort('pid')}>
+                    PID {sortBy === 'pid' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
                 </th>
-                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('name')}>
-                  Name {sortBy === 'name' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                <th>
+                  <button type="button" className="sort-th" onClick={() => toggleSort('name')}>
+                    Name {sortBy === 'name' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
                 </th>
                 <th>User</th>
-                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('status')}>
-                  Status {sortBy === 'status' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                <th>
+                  <button type="button" className="sort-th" onClick={() => toggleSort('status')}>
+                    Status {sortBy === 'status' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
                 </th>
                 <th>Type</th>
-                <th style={{ cursor: 'pointer' }} onClick={() => toggleSort('uptime')}>
-                  Uptime {sortBy === 'uptime' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                <th>
+                  <button type="button" className="sort-th" onClick={() => toggleSort('uptime')}>
+                    Uptime {sortBy === 'uptime' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                  </button>
                 </th>
                 <th />
               </tr>

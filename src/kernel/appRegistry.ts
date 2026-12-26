@@ -33,7 +33,7 @@ export const APP_MANIFESTS: AppManifest[] = [
     shortName: 'Editor',
     description: 'Edit text, code, and Markdown files stored in AKOS with live preview.',
     category: 'productivity',
-    defaultSize: { width: 760, height: 520 },
+    defaultSize: { width: 840, height: 550 },
     minSize: { width: 460, height: 340 },
     singleton: false,
     pinnedToDock: true,

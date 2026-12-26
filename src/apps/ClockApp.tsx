@@ -136,7 +136,7 @@ export function ClockApp() {
             type="button"
             role="tab"
             aria-selected={mode === m}
-            className={`subtab ${mode === m ? 'active' : ''}`}
+            className={`subtabs__btn ${mode === m ? 'active' : ''}`}
             onClick={() => setMode(m)}
           >
             {m[0].toUpperCase() + m.slice(1)}

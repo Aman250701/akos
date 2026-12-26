@@ -10,10 +10,11 @@
 .term__tabs {
   display: flex;
   align-items: center;
-  gap: 2px;
-  padding: 5px 8px 0;
-  background: #0b111c;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 4px;
+  min-height: var(--tabbar-h);
+  padding: 4px 8px 0;
+  background: #0b0f17;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.07);
 }
 
 .term__tab {
@@ -60,27 +61,28 @@
 .term__tools {
   display: inline-flex;
   align-items: center;
-  gap: 3px;
+  gap: 4px;
   padding-bottom: 4px;
 }
 
 .term__icon-action {
-  height: 22px;
-  min-width: 22px;
-  padding: 0 5px;
+  height: 24px;
+  min-width: 24px;
+  padding: 0 6px;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  border-radius: 5px;
+  border-radius: 6px;
   background: rgba(255, 255, 255, 0.04);
-  color: #cbd5e1;
-  font-size: 10.5px;
-  font-weight: 600;
+  color: #c5d0df;
+  font-size: 11px;
+  font-weight: 500;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  transition: background 110ms ease, color 110ms ease;
 }
 
 .term__icon-action:hover {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.1);
   color: #f8fafc;
 }
 
@@ -228,10 +230,11 @@
 .linux-toolbar {
   display: flex;
   align-items: center;
-  gap: 4px;
-  padding: 5px 8px;
-  background: #0a101b;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  gap: 5px;
+  min-height: 34px;
+  padding: 4px 8px;
+  background: #080c13;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.065);
   flex-wrap: nowrap;
   overflow-x: auto;
   scrollbar-width: none;
@@ -259,14 +262,14 @@
 }
 
 .term__select {
-  height: 22px;
-  max-width: 96px;
-  padding: 0 4px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.05);
-  color: #cbd5e1;
-  font-size: 10.5px;
+  height: 24px;
+  max-width: 104px;
+  padding: 0 6px;
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.045);
+  color: #c5d0df;
+  font-size: 11px;
   cursor: pointer;
 }
 
@@ -466,8 +469,8 @@
 :root[data-theme='light'] .term__tabs,
 :root[data-theme='light'] .linux-toolbar,
 :root[data-theme='light'] .linux-cheat {
-  background: #f1f5f9;
-  border-bottom-color: rgba(15, 23, 42, 0.12);
+  background: var(--surface-sidebar);
+  border-bottom-color: var(--border-subtle);
 }
 
 :root[data-theme='light'] .term__tab,

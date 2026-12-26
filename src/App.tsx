@@ -41,8 +41,8 @@ const PluginFrame = lazy(() =>
 function AppFallback() {
   return (
     <div className="app-loading" role="status">
-      <span className="app-loading__dot" />
-      <span>Loading app…</span>
+      <span className="app-loading__spinner" aria-hidden="true" />
+      <span>Loading…</span>
     </div>
   );
 }

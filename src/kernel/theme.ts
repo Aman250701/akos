@@ -7,6 +7,13 @@ export interface AccentPreset {
   hover: string;
   soft: string;
   glow: string;
+  /** High-contrast accent foreground for text/icons on dark surfaces */
+  textDark: string;
+  /** High-contrast accent foreground for text/icons on light surfaces */
+  textLight: string;
+  /** Foreground color rendered on top of solid --accent button fills */
+  inkDark: string;
+  inkLight: string;
 }
 
 export interface WallpaperPreset {
@@ -23,48 +30,72 @@ export const ACCENTS: Record<AccentId, AccentPreset> = {
     label: 'Sky',
     primary: '#38bdf8',
     hover: '#7dd3fc',
-    soft: 'rgba(56, 189, 248, 0.16)',
-    glow: 'rgba(56, 189, 248, 0.34)',
+    soft: 'rgba(56, 189, 248, 0.13)',
+    glow: 'rgba(56, 189, 248, 0.28)',
+    textDark: '#7dd3fc',
+    textLight: '#0369a1',
+    inkDark: '#06131f',
+    inkLight: '#06131f',
   },
   indigo: {
     id: 'indigo',
     label: 'Indigo',
     primary: '#818cf8',
     hover: '#a5b4fc',
-    soft: 'rgba(129, 140, 248, 0.18)',
-    glow: 'rgba(129, 140, 248, 0.36)',
+    soft: 'rgba(129, 140, 248, 0.14)',
+    glow: 'rgba(129, 140, 248, 0.3)',
+    textDark: '#a5b4fc',
+    textLight: '#4338ca',
+    inkDark: '#0b1024',
+    inkLight: '#ffffff',
   },
   emerald: {
     id: 'emerald',
     label: 'Emerald',
     primary: '#34d399',
     hover: '#6ee7b7',
-    soft: 'rgba(52, 211, 153, 0.16)',
-    glow: 'rgba(52, 211, 153, 0.32)',
+    soft: 'rgba(52, 211, 153, 0.13)',
+    glow: 'rgba(52, 211, 153, 0.26)',
+    textDark: '#6ee7b7',
+    textLight: '#047857',
+    inkDark: '#041f15',
+    inkLight: '#041f15',
   },
   amber: {
     id: 'amber',
     label: 'Amber',
     primary: '#fbbf24',
     hover: '#fcd34d',
-    soft: 'rgba(251, 191, 36, 0.16)',
-    glow: 'rgba(251, 191, 36, 0.3)',
+    soft: 'rgba(251, 191, 36, 0.13)',
+    glow: 'rgba(251, 191, 36, 0.24)',
+    textDark: '#fcd34d',
+    textLight: '#b45309',
+    inkDark: '#231603',
+    inkLight: '#231603',
   },
   rose: {
     id: 'rose',
     label: 'Rose',
     primary: '#fb7185',
     hover: '#fda4af',
-    soft: 'rgba(251, 113, 133, 0.16)',
-    glow: 'rgba(251, 113, 133, 0.32)',
+    soft: 'rgba(251, 113, 133, 0.13)',
+    glow: 'rgba(251, 113, 133, 0.26)',
+    textDark: '#fda4af',
+    textLight: '#be123c',
+    inkDark: '#26070d',
+    inkLight: '#26070d',
   },
   violet: {
     id: 'violet',
     label: 'Violet',
     primary: '#c084fc',
     hover: '#d8b4fe',
-    soft: 'rgba(192, 132, 252, 0.18)',
-    glow: 'rgba(192, 132, 252, 0.34)',
+    soft: 'rgba(192, 132, 252, 0.14)',
+    glow: 'rgba(192, 132, 252, 0.28)',
+    textDark: '#d8b4fe',
+    textLight: '#7e22ce',
+    inkDark: '#1c092c',
+    inkLight: '#1c092c',
   },
 };
 
@@ -239,11 +270,14 @@ export function mergeSettingsPatch(
 export function applyThemeToDocument(settings: OsSettings): void {
   const root = document.documentElement;
   const accent = ACCENTS[settings.accent] ?? ACCENTS.sky;
+  const isLight = settings.theme === 'light';
   root.dataset.theme = settings.theme;
   root.dataset.blur = settings.glassBlur ? 'on' : 'off';
   root.dataset.dock = settings.dockSize;
-  root.style.setProperty('--accent', accent.primary);
+  root.style.setProperty('--accent', isLight ? accent.textLight === '#4338ca' ? '#4f46e5' : accent.primary : accent.primary);
   root.style.setProperty('--accent-hover', accent.hover);
-  root.style.setProperty('--accent-soft', accent.soft);
+  root.style.setProperty('--accent-soft', isLight ? accent.soft.replace(/0\.\d+\)$/, '0.11)') : accent.soft);
   root.style.setProperty('--accent-glow', accent.glow);
+  root.style.setProperty('--accent-text', isLight ? accent.textLight : accent.textDark);
+  root.style.setProperty('--accent-ink', isLight ? accent.inkLight : accent.inkDark);
 }

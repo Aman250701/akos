@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Copy, Download, FolderPlus, Globe, Monitor, Play, RotateCcw, Save, Smartphone, Trash2 } from 'lucide-react';
+import { Copy, FolderPlus, Globe, Monitor, MoreHorizontal, Play, RotateCcw, Save, Smartphone, Trash2 } from 'lucide-react';
 import { CodeMirrorEditor } from '../components/CodeMirrorEditor';
+import { ContextMenu } from '../components/ContextMenu';
 import { buildStandaloneHtmlDoc } from '../kernel/htmlExport';
 import { kernel } from '../kernel/kernel';
-import type { WindowState } from '../kernel/types';
+import type { ContextMenuEntry, WindowState } from '../kernel/types';
 import { dirname, downloadBlob, joinPath } from '../kernel/vfs';
 
 interface PlaygroundProps {
@@ -153,6 +154,7 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
   const [mobile, setMobile] = useState(false);
   const [logs, setLogs] = useState<ConsoleEntry[]>([]);
   const [runId, setRunId] = useState(0);
+  const [moreMenu, setMoreMenu] = useState<{ x: number; y: number } | null>(null);
   const firstAutoRef = useRef(true);
   const theme = kernel.getSnapshot().settings.theme;
 
@@ -305,30 +307,6 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
           ))}
         </select>
 
-        <select
-          className="pg-select"
-          defaultValue=""
-          onChange={(e) => {
-            const tpl = STARTER_TEMPLATES[e.target.value];
-            if (!tpl) return;
-            setHtml(tpl.html);
-            setCss(tpl.css);
-            setJs(tpl.js);
-            setLogs([]);
-            setSrcDoc(buildSrcDoc(tpl.html, tpl.css, tpl.js, nonceRef.current));
-            setRunId((n) => n + 1);
-            e.target.value = '';
-          }}
-          aria-label="Load starter example"
-        >
-          <option value="">Examples…</option>
-          {Object.entries(STARTER_TEMPLATES).map(([id, tpl]) => (
-            <option key={id} value={id}>
-              {tpl.label}
-            </option>
-          ))}
-        </select>
-
         <button type="button" className="tool-btn" onClick={() => void createProject()} title="New project">
           <FolderPlus size={14} />
           <span>New</span>
@@ -343,6 +321,8 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
           <Play size={13} />
           <span>Run</span>
         </button>
+
+        <span className="toolbar-sep" />
 
         <button
           type="button"
@@ -394,30 +374,6 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
           <span>Browser</span>
         </button>
 
-        <button
-          type="button"
-          className="tool-btn"
-          onClick={() => {
-            const name = projectDir.split('/').pop() || 'playground';
-            const doc = buildStandaloneHtmlDoc({ title: name, bodyHtml: html, css, js });
-            downloadBlob(new Blob([doc], { type: 'text/html;charset=utf-8' }), `${name}.html`);
-            kernel.notify('Exported HTML', `Downloaded standalone ${name}.html.`, 'success', 'playground');
-          }}
-          title="Export as a single self-contained .html file"
-        >
-          <Download size={13} />
-          <span>Export HTML</span>
-        </button>
-
-        <label className="pg-autorun">
-          <input
-            type="checkbox"
-            checked={autoRun}
-            onChange={(e) => setAutoRun(e.target.checked)}
-          />
-          <span>Auto</span>
-        </label>
-
         <div className="explorer__spacer" />
 
         <div className="seg-toggle">
@@ -428,7 +384,67 @@ export function Playground({ win, vfsVersion }: PlaygroundProps) {
             <Smartphone size={13} />
           </button>
         </div>
+
+        <button
+          type="button"
+          className={`tool-btn ${moreMenu ? 'tool-btn--active' : ''}`}
+          onClick={(e) => {
+            const rect = e.currentTarget.getBoundingClientRect();
+            setMoreMenu({ x: rect.right - 205, y: rect.bottom + 4 });
+          }}
+          title="Templates, auto-run & export"
+          aria-label="More playground options"
+        >
+          <MoreHorizontal size={15} />
+        </button>
       </div>
+
+      {moreMenu && (() => {
+        const entries: ContextMenuEntry[] = [
+          {
+            id: 'templates',
+            label: 'Starter Templates',
+            submenu: Object.entries(STARTER_TEMPLATES).map(([id, tpl]) => ({
+              id: `tpl-${id}`,
+              label: tpl.label,
+              onSelect: () => {
+                setHtml(tpl.html);
+                setCss(tpl.css);
+                setJs(tpl.js);
+                setLogs([]);
+                setSrcDoc(buildSrcDoc(tpl.html, tpl.css, tpl.js, nonceRef.current));
+                setRunId((n) => n + 1);
+              },
+            })),
+          },
+          {
+            id: 'autorun',
+            label: 'Auto-run Preview',
+            checked: autoRun,
+            dividerBefore: true,
+            onSelect: () => setAutoRun((v) => !v),
+          },
+          {
+            id: 'export',
+            label: 'Export Standalone HTML',
+            dividerBefore: true,
+            onSelect: () => {
+              const name = projectDir.split('/').pop() || 'playground';
+              const doc = buildStandaloneHtmlDoc({ title: name, bodyHtml: html, css, js });
+              downloadBlob(new Blob([doc], { type: 'text/html;charset=utf-8' }), `${name}.html`);
+              kernel.notify('Exported HTML', `Downloaded standalone ${name}.html.`, 'success', 'playground');
+            },
+          },
+        ];
+        return (
+          <ContextMenu
+            x={moreMenu.x}
+            y={moreMenu.y}
+            entries={entries}
+            onClose={() => setMoreMenu(null)}
+          />
+        );
+      })()}
 
       <div className="pg-split">
         <div className="pg-editor-pane">

@@ -595,7 +595,7 @@ export function Launcher({ open, onClose, vfsVersion, favoriteApps }: LauncherPr
             type="text"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Search apps, windows, files, bookmarks, notes, math, or > commands…"
+            placeholder="Search apps, files, math, or > commands…"
             autoComplete="off"
             spellCheck={false}
           />
