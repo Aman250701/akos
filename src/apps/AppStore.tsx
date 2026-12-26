@@ -1,5 +1,5 @@
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { Code2, Download, Package, Play, Plus, Puzzle, Terminal, Trash2 } from 'lucide-react';
+import { Code2, Download, Package, Play, Plus, Puzzle, Search, Terminal, Trash2 } from 'lucide-react';
 import { kernel } from '../kernel/kernel';
 import {
   BUILTIN_PLUGINS,
@@ -34,9 +34,17 @@ const APK_PACKAGES: ApkPackageInfo[] = [
   { pkg: 'build-base', title: 'GCC / build-base', desc: 'C/C++ compiler toolchain (`gcc`, `g++`, `make`, `musl-dev`).', tag: 'compiler' },
   { pkg: 'nodejs', title: 'Node.js', desc: 'JavaScript runtime inside the Alpine Linux guest.', tag: 'runtime' },
   { pkg: 'vim', title: 'Vim', desc: 'Full modal text editor for terminal editing.', tag: 'editor' },
+  { pkg: 'nano', title: 'GNU nano', desc: 'Friendly beginner terminal text editor.', tag: 'editor' },
   { pkg: 'curl', title: 'cURL', desc: 'Command-line HTTP/HTTPS client and transfer tool.', tag: 'net' },
+  { pkg: 'wget', title: 'wget', desc: 'Non-interactive file downloader over HTTP/HTTPS.', tag: 'net' },
   { pkg: 'jq', title: 'jq', desc: 'Lightweight CLI processor for slicing JSON streams.', tag: 'utility' },
   { pkg: 'htop', title: 'htop', desc: 'Interactive terminal process viewer and system monitor.', tag: 'system' },
+  { pkg: 'tree', title: 'tree', desc: 'Recursive indented directory listing utility.', tag: 'utility' },
+  { pkg: 'bash', title: 'Bash', desc: 'GNU Bourne-Again SHell alongside Alpine busybox sh.', tag: 'shell' },
+  { pkg: 'ripgrep', title: 'ripgrep (rg)', desc: 'Fast recursive text search tool for codebases.', tag: 'utility' },
+  { pkg: 'sqlite', title: 'SQLite', desc: 'Embedded SQL database CLI inside Alpine Linux.', tag: 'db' },
+  { pkg: 'openssh-client', title: 'OpenSSH Client', desc: 'SSH/SCP client tools for remote connections.', tag: 'net' },
+  { pkg: 'neofetch', title: 'neofetch', desc: 'Terminal system info display with ASCII distro logo.', tag: 'utility' },
 ];
 
 export function AppStore({ vfsVersion }: { vfsVersion: number }) {
@@ -45,7 +53,8 @@ export function AppStore({ vfsVersion }: { vfsVersion: number }) {
   const [desc, setDesc] = useState('A custom sandboxed AKOS plugin.');
   const [perms, setPerms] = useState<PluginPermission[]>(['notify', 'window']);
   const [html, setHtml] = useState(SAMPLE_PLUGIN_HTML);
-  const [customPkg, setCustomPkg] = useState('');
+  const [apkQuery, setApkQuery] = useState('');
+  const [apkVmSearched, setApkVmSearched] = useState<string | null>(null);
 
   const vm = useSyncExternalStore(
     kernel.linux.subscribe,
@@ -117,6 +126,38 @@ export function AppStore({ vfsVersion }: { vfsVersion: number }) {
       'terminal',
     );
   };
+
+  const runApkSearch = (query: string) => {
+    const clean = query.trim().replace(/[^a-zA-Z0-9_.+-]/g, '');
+    if (!clean) return;
+    const cmd = `(ls /var/cache/apk/APKINDEX* >/dev/null 2>&1 || apk update) && apk search ${clean}`;
+    setApkVmSearched(clean);
+    kernel.openApp('terminal', { tab: 'linux' });
+    kernel.linux.runCommand(cmd);
+    kernel.notify(
+      `Searching apk for "${clean}"`,
+      vm.shellReady
+        ? 'Listing matching Alpine packages in Terminal.'
+        : 'Queued in Alpine Linux VM — results will appear once booted.',
+      'info',
+      'terminal',
+    );
+  };
+
+  const apkNeedle = apkQuery.trim().toLowerCase();
+  const filteredApk = apkNeedle
+    ? APK_PACKAGES.filter(
+        (item) =>
+          item.pkg.toLowerCase().includes(apkNeedle) ||
+          item.title.toLowerCase().includes(apkNeedle) ||
+          item.desc.toLowerCase().includes(apkNeedle) ||
+          item.tag.toLowerCase().includes(apkNeedle),
+      )
+    : APK_PACKAGES;
+  const cleanApkQuery = apkQuery.trim().replace(/[^a-zA-Z0-9_.+-]/g, '');
+  const hasExactApkCard = Boolean(
+    cleanApkQuery && APK_PACKAGES.some((p) => p.pkg.toLowerCase() === cleanApkQuery.toLowerCase()),
+  );
 
   return (
     <div className="store">
@@ -212,47 +253,96 @@ export function AppStore({ vfsVersion }: { vfsVersion: number }) {
               className="apk-custom"
               onSubmit={(e) => {
                 e.preventDefault();
-                if (!customPkg.trim()) return;
-                runApkInstall(customPkg);
-                setCustomPkg('');
+                if (!cleanApkQuery) return;
+                // Pressing Enter searches Alpine packages cleanly — never auto-installs!
+                runApkSearch(cleanApkQuery);
               }}
             >
               <input
                 type="text"
-                value={customPkg}
-                onChange={(e) => setCustomPkg(e.target.value)}
-                placeholder="Install any Alpine package name (e.g. neofetch, tree, bash)…"
+                value={apkQuery}
+                onChange={(e) => {
+                  setApkQuery(e.target.value);
+                  setApkVmSearched(null);
+                }}
+                placeholder="Search Alpine packages (e.g. git, python, ffmpeg, tree)…"
+                aria-label="Search Alpine packages"
               />
-              <button type="submit" className="btn btn--primary" disabled={!customPkg.trim()}>
-                <Plus size={14} />
-                <span>apk add</span>
+              <button type="submit" className="btn btn--primary" disabled={!cleanApkQuery}>
+                <Search size={14} />
+                <span>Search apk</span>
               </button>
+              {cleanApkQuery && !hasExactApkCard && (
+                <button
+                  type="button"
+                  className="btn btn--ghost"
+                  onClick={() => runApkInstall(cleanApkQuery)}
+                  title={`Run apk add ${cleanApkQuery} inside Alpine Linux`}
+                >
+                  <Plus size={14} />
+                  <span>Install &ldquo;{cleanApkQuery}&rdquo;</span>
+                </button>
+              )}
             </form>
 
-            <div className="store__grid">
-              {APK_PACKAGES.map((item) => (
-                <div key={item.pkg} className="store-card">
-                  <div className="store-card__head">
-                    <div>
-                      <div className="store-card__title">{item.title}</div>
-                      <div className="muted small mono">{item.pkg}</div>
-                    </div>
-                    <span className="pill pill--muted">{item.tag}</span>
-                  </div>
-                  <p className="store-card__desc">{item.desc}</p>
-                  <div className="store-card__actions">
+            {apkVmSearched && (
+              <div className="muted small" style={{ padding: '0 2px' }}>
+                Sent <code>apk search {apkVmSearched}</code> to the Alpine Linux Terminal.
+              </div>
+            )}
+
+            {filteredApk.length === 0 ? (
+              <div className="explorer__empty">
+                <div style={{ marginBottom: 10 }}>
+                  No curated card matches <strong>&ldquo;{apkQuery.trim()}&rdquo;</strong>.
+                </div>
+                {cleanApkQuery && (
+                  <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
                     <button
                       type="button"
                       className="btn btn--primary"
-                      onClick={() => runApkInstall(item.pkg)}
+                      onClick={() => runApkSearch(cleanApkQuery)}
+                    >
+                      <Search size={13} />
+                      <span>Run apk search {cleanApkQuery}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn--ghost"
+                      onClick={() => runApkInstall(cleanApkQuery)}
                     >
                       <Package size={13} />
-                      <span>Install</span>
+                      <span>Install {cleanApkQuery}</span>
                     </button>
                   </div>
-                </div>
-              ))}
-            </div>
+                )}
+              </div>
+            ) : (
+              <div className="store__grid">
+                {filteredApk.map((item) => (
+                  <div key={item.pkg} className="store-card">
+                    <div className="store-card__head">
+                      <div>
+                        <div className="store-card__title">{item.title}</div>
+                        <div className="muted small mono">{item.pkg}</div>
+                      </div>
+                      <span className="pill pill--muted">{item.tag}</span>
+                    </div>
+                    <p className="store-card__desc">{item.desc}</p>
+                    <div className="store-card__actions">
+                      <button
+                        type="button"
+                        className="btn btn--primary"
+                        onClick={() => runApkInstall(item.pkg)}
+                      >
+                        <Package size={13} />
+                        <span>Install</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         )}
 
