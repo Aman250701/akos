@@ -1,6 +1,7 @@
-import type { V86, V86Options } from 'v86';
+import type { V86Options } from 'v86';
 import { logDiagnostic } from './diagnosticsLog';
 import type { TypedEventBus } from './eventBus';
+import { deleteGuestPath, type Fs9pLike } from './guestFs9p';
 import {
   ALPINE_VERSION,
   APK_ERR_MARKER,
@@ -15,15 +16,17 @@ import {
   buildWakeupCommand,
   normalizeRelayProbeUrl,
 } from './linuxCommands';
+import type {
+  GuestFsPullResult,
+  GuestFsPushEntry,
+  GuestFsSyncResult,
+  GuestFsWriteResult,
+  WorkerEvent,
+  WorkerRequest,
+} from './linuxVmProtocol';
 import type { ProcessManager } from './processManager';
 import type { KernelEventMap } from './types';
 import { guessMimeType, type VirtualFileSystem } from './vfs';
-import {
-  clearCachedSnapshot,
-  fetchSnapshotMeta,
-  loadCachedSnapshotBuffer,
-  type VmSnapshotMeta,
-} from './vmSnapshot';
 import {
   clearOpfsVmState,
   getOpfsVmStateInfo,
@@ -31,6 +34,14 @@ import {
   loadOpfsVmState,
   saveOpfsVmState,
 } from './vmOpfs';
+import {
+  clearCachedSnapshot,
+  fetchSnapshotMeta,
+  loadCachedSnapshotBuffer,
+  type VmSnapshotMeta,
+} from './vmSnapshot';
+
+export { deleteGuestPath, type Fs9pLike };
 
 export type LinuxVmStatus = 'idle' | 'booting' | 'running' | 'error';
 export type LinuxDistro = 'alpine';
@@ -105,60 +116,12 @@ export interface LinuxVmSnapshot {
   opfsSavedAt: number | null;
   opfsBytes: number;
   savingState: boolean;
+  runningInWorker: boolean;
   syncLog: SyncLogEntry[];
-}
-
-interface Fs9pInode {
-  mode: number;
-  size: number;
-  mtime?: number;
-}
-
-export interface Fs9pLike {
-  inodes: Record<number, Fs9pInode>;
-  SearchPath(path: string): { id: number; parentid: number; name?: string };
-  CreateDirectory(name: string, parentid: number): number;
-  GetChildren(parentid: number): string[];
-  Unlink(parentid: number, name: string): number;
-}
-
-/**
- * Recursively remove a file or directory from v86's in-memory 9P filesystem.
- * Avoids `fs9p.DeleteNode()`, which fails in v86 0.5.494 because `SearchPath()`
- * leaves `name` undefined when the target inode already exists.
- */
-export function deleteGuestPath(fs9p: Fs9pLike, targetPath: string): boolean {
-  const norm = targetPath.length > 1 ? targetPath.replace(/\/+$/, '') : targetPath;
-  if (!norm || norm === '/') return false;
-  const found = fs9p.SearchPath(norm);
-  if (!found || found.id < 0 || found.parentid < 0) return false;
-  const inode = fs9p.inodes[found.id];
-  if (!inode) return false;
-
-  if ((inode.mode & S_IFMT) === S_IFDIR) {
-    let children: string[];
-    try {
-      children = fs9p.GetChildren(found.id) ?? [];
-    } catch {
-      children = [];
-    }
-    for (const child of children) {
-      if (child === '.' || child === '..') continue;
-      deleteGuestPath(fs9p, `${norm}/${child}`);
-    }
-  }
-
-  const name = norm.slice(norm.lastIndexOf('/') + 1);
-  if (!name) return false;
-  return fs9p.Unlink(found.parentid, name) === 0;
 }
 
 type StateListener = () => void;
 type SerialListener = (chunk: Uint8Array) => void;
-
-const S_IFMT = 0o170000;
-const S_IFDIR = 0o040000;
-const S_IFREG = 0o100000;
 
 const RELAY_STORAGE_KEY = 'akos_vm_relay_url';
 
@@ -173,7 +136,6 @@ function loadSavedRelay(): string {
 }
 
 const MAX_SCROLLBACK_BYTES = 196608; // 192 KB ring buffer
-
 const ALPINE_ISO_SIZE = 53477376;
 
 const VM_PATHS = {
@@ -185,33 +147,13 @@ const VM_PATHS = {
   alpineIso: '/vm/alpine-virt-3.25.1-x86.iso',
 };
 
-function getFs9p(emu: V86): Fs9pLike | null {
-  return (emu as unknown as { fs9p?: Fs9pLike }).fs9p ?? null;
-}
-
-function ensureGuestDir(emu: V86, dirPath: string): boolean {
-  const fs9p = getFs9p(emu);
-  if (!fs9p) return false;
-  const parts = dirPath.split('/').filter(Boolean);
-  let current = '';
-  let parentId = 0;
-  for (const part of parts) {
-    current += `/${part}`;
-    const found = fs9p.SearchPath(current);
-    if (found && found.id >= 0) {
-      parentId = found.id;
-    } else {
-      parentId = fs9p.CreateDirectory(part, parentId);
-    }
-  }
-  return parentId >= 0;
-}
-
 function encodeVfsContentToBytes(content: string): Uint8Array {
   const encoder = new TextEncoder();
   if (content.startsWith('data:image/svg+xml;charset=utf-8,')) {
     try {
-      return encoder.encode(decodeURIComponent(content.slice('data:image/svg+xml;charset=utf-8,'.length)));
+      return encoder.encode(
+        decodeURIComponent(content.slice('data:image/svg+xml;charset=utf-8,'.length)),
+      );
     } catch {
       return encoder.encode(content);
     }
@@ -239,7 +181,10 @@ function bytesToBase64(bytes: Uint8Array): string {
   return btoa(bin);
 }
 
-function decodeGuestBytesToVfs(path: string, bytes: Uint8Array): { content: string; mimeType: string } {
+function decodeGuestBytesToVfs(
+  path: string,
+  bytes: Uint8Array,
+): { content: string; mimeType: string } {
   const mimeType = guessMimeType(path);
   const lower = path.toLowerCase();
   if (lower.endsWith('.svg')) {
@@ -259,7 +204,6 @@ function decodeGuestBytesToVfs(path: string, bytes: Uint8Array): { content: stri
       mimeType,
     };
   }
-  // Fallback binary detection (null bytes) so arbitrary compiled binaries stay intact
   const sampleLen = Math.min(bytes.length, 4096);
   for (let i = 0; i < sampleLen; i++) {
     if (bytes[i] === 0) {
@@ -277,63 +221,34 @@ function stripAnsi(input: string): string {
   return input.replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '');
 }
 
-function collectGuestTree(
-  fs9p: Fs9pLike,
-  rootPath: string,
-): { files: Map<string, string>; dirs: Set<string> } {
-  const files = new Map<string, string>();
-  const dirs = new Set<string>();
-  const root = fs9p.SearchPath(rootPath);
-  if (!root || root.id < 0) return { files, dirs };
-
-  const visit = (path: string, id: number) => {
-    const inode = fs9p.inodes[id];
-    if (!inode) return;
-    const kind = inode.mode & S_IFMT;
-    if (kind === S_IFDIR) {
-      if (path.startsWith(`${HOME_ROOT}/.trash`)) return;
-      dirs.add(path);
-      let children: string[];
-      try {
-        children = fs9p.GetChildren(id);
-      } catch {
-        children = [];
-      }
-      for (const name of children) {
-        const childPath = path === '/' ? `/${name}` : `${path}/${name}`;
-        const child = fs9p.SearchPath(childPath);
-        if (child && child.id >= 0) {
-          visit(childPath, child.id);
-        }
-      }
-    } else if (kind === S_IFREG) {
-      files.set(path, `${inode.size}:${inode.mtime ?? 0}`);
-    }
-  };
-
-  visit(rootPath, root.id);
-  return { files, dirs };
+interface PendingRpc {
+  resolve: (value: unknown) => void;
+  reject: (err: Error) => void;
+  timer: number;
 }
 
 export class LinuxVmManager {
-  private emulator: V86 | null = null;
+  private worker: Worker | null = null;
+  private workerGen = 0;
+  private rpcSeq = 1;
+  private pendingRpcs = new Map<number, PendingRpc>();
   private stateListeners = new Set<StateListener>();
   private serialListeners = new Set<SerialListener>();
   private ringBuf = new Uint8Array(MAX_SCROLLBACK_BYTES);
   private ringHead = 0;
   private ringLen = 0;
-  private serialBatch: number[] = [];
-  private serialFlushTimer: number | null = null;
-  private serialFlushRaf: number | null = null;
   private vfs: VirtualFileSystem;
   private procs: ProcessManager;
   private bus: TypedEventBus<KernelEventMap>;
-  private onNotify: (title: string, body: string, level: 'info' | 'success' | 'warning' | 'error') => void;
+  private onNotify: (
+    title: string,
+    body: string,
+    level: 'info' | 'success' | 'warning' | 'error',
+  ) => void;
 
   private knownGuestFiles = new Map<string, string>();
   private knownGuestDirs = new Set<string>();
   private pendingDeletePaths = new Set<string>();
-  private ignoreGuestWrites = false;
   private vfsMutationSeq = 0;
   private syncTimer: number | null = null;
   private pullDebounce: number | null = null;
@@ -350,6 +265,8 @@ export class LinuxVmManager {
   private lastEnabledRelay: string = loadSavedRelay() || NETWORK_PRESETS[0].relayUrl;
   private bootHadNet = false;
   private assetsPromise: Promise<Record<LinuxDistro, boolean>> | null = null;
+  private activeSnapshotMeta: VmSnapshotMeta | null = null;
+  private activeSnapshotFromCache = false;
 
   private state: LinuxVmSnapshot = {
     status: 'idle',
@@ -377,6 +294,7 @@ export class LinuxVmManager {
     opfsSavedAt: null,
     opfsBytes: 0,
     savingState: false,
+    runningInWorker: true,
     syncLog: [],
   };
 
@@ -384,7 +302,11 @@ export class LinuxVmManager {
     vfs: VirtualFileSystem,
     procs: ProcessManager,
     bus: TypedEventBus<KernelEventMap>,
-    onNotify: (title: string, body: string, level: 'info' | 'success' | 'warning' | 'error') => void,
+    onNotify: (
+      title: string,
+      body: string,
+      level: 'info' | 'success' | 'warning' | 'error',
+    ) => void,
   ) {
     this.vfs = vfs;
     this.procs = procs;
@@ -420,21 +342,12 @@ export class LinuxVmManager {
   private resetSerialBuffers(): void {
     this.ringHead = 0;
     this.ringLen = 0;
-    this.serialBatch.length = 0;
     this.awaitingCleanPrompt = false;
     this.inOscEscape = false;
     this.oscBuffer = '';
     if (this.cleanPromptTimer !== null) {
       window.clearTimeout(this.cleanPromptTimer);
       this.cleanPromptTimer = null;
-    }
-    if (this.serialFlushRaf !== null && typeof cancelAnimationFrame !== 'undefined') {
-      cancelAnimationFrame(this.serialFlushRaf);
-      this.serialFlushRaf = null;
-    }
-    if (this.serialFlushTimer !== null) {
-      window.clearTimeout(this.serialFlushTimer);
-      this.serialFlushTimer = null;
     }
   }
 
@@ -463,6 +376,64 @@ export class LinuxVmManager {
     if (this.ringLen < MAX_SCROLLBACK_BYTES) this.ringLen += 1;
   }
 
+  private postToWorker(msg: WorkerRequest, transfer?: Transferable[]): void {
+    if (!this.worker) return;
+    if (transfer && transfer.length > 0) {
+      this.worker.postMessage(msg, transfer);
+    } else {
+      this.worker.postMessage(msg);
+    }
+  }
+
+  private rpc<T>(
+    buildMsg: (id: number) => WorkerRequest,
+    transfer?: Transferable[],
+    timeoutMs = 20_000,
+  ): Promise<T> {
+    const worker = this.worker;
+    if (!worker) return Promise.reject(new Error('Linux VM worker is not running.'));
+    const id = this.rpcSeq++;
+    return new Promise<T>((resolve, reject) => {
+      const timer = window.setTimeout(() => {
+        this.pendingRpcs.delete(id);
+        reject(new Error('Linux VM worker request timed out.'));
+      }, timeoutMs);
+      this.pendingRpcs.set(id, {
+        resolve: (val) => resolve(val as T),
+        reject,
+        timer,
+      });
+      this.postToWorker(buildMsg(id), transfer);
+    });
+  }
+
+  private rejectAllRpcs(reason: string): void {
+    for (const pending of this.pendingRpcs.values()) {
+      window.clearTimeout(pending.timer);
+      pending.reject(new Error(reason));
+    }
+    this.pendingRpcs.clear();
+  }
+
+  private teardownWorker(): void {
+    this.rejectAllRpcs('Linux VM stopped.');
+    if (this.worker) {
+      const w = this.worker;
+      this.worker = null;
+      w.onmessage = null;
+      w.onerror = null;
+      try {
+        w.terminate();
+      } catch {
+        // Ignore terminate errors
+      }
+    }
+  }
+
+  private sendRawSerial(data: string): void {
+    this.postToWorker({ type: 'serial-in', data });
+  }
+
   setRelayUrl(relayUrl: string): void {
     if (this.isRunning()) return;
     if (relayUrl) this.lastEnabledRelay = relayUrl;
@@ -471,7 +442,12 @@ export class LinuxVmManager {
     } catch {
       // Ignore storage access restrictions
     }
-    this.setState({ relayUrl, networkEnabled: Boolean(relayUrl), relayHealth: 'unknown', error: null });
+    this.setState({
+      relayUrl,
+      networkEnabled: Boolean(relayUrl),
+      relayHealth: 'unknown',
+      error: null,
+    });
   }
 
   async checkRelayHealth(targetUrl?: string): Promise<boolean> {
@@ -535,10 +511,15 @@ export class LinuxVmManager {
         } catch {
           // Ignore storage access restrictions
         }
-        this.setState({ relayUrl: '', networkEnabled: false, networkState: 'offline', eth0Ip: null });
+        this.setState({
+          relayUrl: '',
+          networkEnabled: false,
+          networkState: 'offline',
+          eth0Ip: null,
+        });
       } else {
-        if (this.emulator && this.state.shellReady && this.bootHadNet) {
-          this.emulator.serial0_send(`${buildDisableNetworkCommand()}\n`);
+        if (this.worker && this.state.shellReady && this.bootHadNet) {
+          this.sendRawSerial(`${buildDisableNetworkCommand()}\n`);
         }
         this.setState({ networkEnabled: false, networkState: 'offline', eth0Ip: null });
         this.onNotify('Network disabled', 'Linux VM eth0 interface turned off.', 'info');
@@ -553,16 +534,21 @@ export class LinuxVmManager {
       // Ignore storage access restrictions
     }
     if (!this.isRunning()) {
-      this.setState({ relayUrl: relay, networkEnabled: true, networkState: 'offline', error: null });
+      this.setState({
+        relayUrl: relay,
+        networkEnabled: true,
+        networkState: 'offline',
+        error: null,
+      });
       return;
     }
-    if (this.bootHadNet && this.emulator && this.state.shellReady) {
+    if (this.bootHadNet && this.worker && this.state.shellReady) {
       this.setState({
         networkEnabled: true,
         networkState: 'connecting',
         apkState: 'updating',
       });
-      this.emulator.serial0_send(`${buildEnableNetworkCommand(ALPINE_VERSION)}\n`);
+      this.sendRawSerial(`${buildEnableNetworkCommand(ALPINE_VERSION)}\n`);
       this.onNotify('Network enabled', 'Bringing Linux VM eth0 back online…', 'success');
     } else {
       this.setState({ relayUrl: relay, networkEnabled: true });
@@ -579,35 +565,17 @@ export class LinuxVmManager {
     for (const cb of this.stateListeners) cb();
   }
 
-  private recordSyncEvent(dir: 'push' | 'pull', op: 'write' | 'mkdir' | 'delete', path: string): void {
+  private recordSyncEvent(
+    dir: 'push' | 'pull',
+    op: 'write' | 'mkdir' | 'delete',
+    path: string,
+  ): void {
     const entry: SyncLogEntry = { ts: Date.now(), dir, op, path };
     const next = [entry, ...this.state.syncLog].slice(0, 12);
     this.setState({ syncLog: next });
   }
 
-  private appendByte(byte: number): void {
-    this.serialBatch.push(byte & 0xff);
-    if (this.serialFlushRaf === null && this.serialFlushTimer === null) {
-      if (typeof requestAnimationFrame !== 'undefined') {
-        this.serialFlushRaf = requestAnimationFrame(() => {
-          this.serialFlushRaf = null;
-          this.flushSerialBatch();
-        });
-      } else {
-        this.serialFlushTimer = window.setTimeout(() => {
-          this.serialFlushTimer = null;
-          this.flushSerialBatch();
-        }, 16);
-      }
-    }
-  }
-
-  private flushSerialBatch(): void {
-    if (this.serialBatch.length === 0) return;
-    const chunk = Uint8Array.from(this.serialBatch);
-    this.serialBatch.length = 0;
-
-    // Decode chunk once per batch for serial parsers (eth0 IP, apk markers, shell-ready marker)
+  private handleSerialChunk(chunk: Uint8Array): void {
     let decoded = '';
     for (let i = 0; i < chunk.length; i++) {
       decoded += String.fromCharCode(chunk[i]);
@@ -615,7 +583,6 @@ export class LinuxVmManager {
     this.serialTail = (this.serialTail + decoded).slice(-600);
     const clean = stripAnsi(this.serialTail);
 
-    // Strip hidden AKOS_IP OSC 9 sequences before displaying in xterm.js
     const visible: number[] = [];
     for (let i = 0; i < chunk.length; i++) {
       const b = chunk[i];
@@ -649,7 +616,13 @@ export class LinuxVmManager {
         }
         continue;
       }
-      if (b === 0x1b && chunk[i + 1] === 0x5d && i + 3 < chunk.length && chunk[i + 2] === 0x39 && chunk[i + 3] === 0x3b) {
+      if (
+        b === 0x1b &&
+        chunk[i + 1] === 0x5d &&
+        i + 3 < chunk.length &&
+        chunk[i + 2] === 0x39 &&
+        chunk[i + 3] === 0x3b
+      ) {
         this.inOscEscape = true;
         this.oscBuffer = '';
         i += 3;
@@ -673,7 +646,6 @@ export class LinuxVmManager {
 
     if (this.state.status !== 'running') return;
 
-    // Clear hidden wakeup output once the shell finishes mounting / linking / cd
     const readyRe = new RegExp(`(?:^|\\r?\\n)${SHELL_READY_MARKER}(?:\\r?\\n|$)`);
     if (this.awaitingCleanPrompt && readyRe.test(clean)) {
       this.awaitingCleanPrompt = false;
@@ -699,7 +671,6 @@ export class LinuxVmManager {
       }
     }
 
-    // Track eth0 IPv4 lease (both silent OSC 9 marker and plain `inet .../` output)
     const oscIpMatch = /AKOS_IP:(\d{1,3}(?:\.\d{1,3}){3})/.exec(this.serialTail);
     const ipMatch = oscIpMatch ?? /inet\s+(\d{1,3}(?:\.\d{1,3}){3})\//.exec(clean);
     if (
@@ -721,45 +692,170 @@ export class LinuxVmManager {
       this.setState({ apkState: 'error' });
     }
 
-    // 1. Auto-login on Alpine Linux live ISO (`localhost login:`)
     if (this.state.distro === 'alpine' && !this.autoLoginSent && /login:\s*$/.test(clean)) {
       this.autoLoginSent = true;
       window.setTimeout(() => {
-        this.emulator?.serial0_send('root\n');
+        this.sendRawSerial('root\n');
       }, 180);
       return;
     }
 
-    // 2. On first root prompt, mount 9P at /mnt, link ~/ folders, configure apk + DHCP, and cd to /mnt/home/user
     if (!this.homeLinkSent && /(?:~|\/root)\s*[%#]\s*$/.test(clean)) {
       this.homeLinkSent = true;
       window.setTimeout(() => {
-        if (!this.emulator || this.state.status !== 'running') return;
+        if (!this.worker || this.state.status !== 'running') return;
         const hasRelay = Boolean(this.state.relayUrl);
-        if (hasRelay) {
-          this.setState({ networkState: 'connecting' });
-        }
+        if (hasRelay) this.setState({ networkState: 'connecting' });
         const initCmd = buildLinuxInitCommand(hasRelay, ALPINE_VERSION);
         this.beginSilentSetup();
-        this.emulator.serial0_send(`${initCmd}\n`);
+        this.sendRawSerial(`${initCmd}\n`);
         this.setState({ shellReady: true });
         if (this.pendingCommands.length > 0) {
           const queued = [...this.pendingCommands];
           this.pendingCommands = [];
           window.setTimeout(() => {
-            if (!this.emulator || this.state.status !== 'running') return;
-            for (const c of queued) {
-              this.emulator.serial0_send(`${c}\n`);
-            }
+            if (!this.worker || this.state.status !== 'running') return;
+            for (const c of queued) this.sendRawSerial(`${c}\n`);
           }, 500);
         }
         this.onNotify(
           'Alpine Linux 3.25 ready',
-          'Open Terminal → Alpine Linux to use your synced shell.',
+          'Running in a background Web Worker for smooth desktop performance.',
           'success',
         );
       }, 180);
     }
+  }
+
+  private handleWorkerEvent(gen: number, ev: WorkerEvent): void {
+    if (gen !== this.workerGen) return;
+    switch (ev.type) {
+      case 'download-progress': {
+        if (ev.lengthComputable && ev.total > 0) {
+          const pct = Math.round((ev.loaded / ev.total) * 100);
+          this.setState({ progressText: `Loading ${ev.fileName} (${pct}%)…` });
+        } else {
+          this.setState({ progressText: `Loading ${ev.fileName}…` });
+        }
+        break;
+      }
+      case 'download-error':
+        this.setState({
+          status: 'error',
+          error: `Failed to fetch VM asset: ${ev.fileName}`,
+          progressText: '',
+        });
+        break;
+      case 'serial-out':
+        this.handleSerialChunk(ev.bytes);
+        break;
+      case '9p-attach':
+        this.setState({ mountReady: true });
+        break;
+      case '9p-write-end':
+        this.schedulePullFromGuest();
+        break;
+      case 'rpc-ok': {
+        const pending = this.pendingRpcs.get(ev.id);
+        if (pending) {
+          this.pendingRpcs.delete(ev.id);
+          window.clearTimeout(pending.timer);
+          pending.resolve(ev.result);
+        }
+        break;
+      }
+      case 'rpc-err': {
+        const pending = this.pendingRpcs.get(ev.id);
+        if (pending) {
+          this.pendingRpcs.delete(ev.id);
+          window.clearTimeout(pending.timer);
+          pending.reject(new Error(ev.message));
+        }
+        break;
+      }
+      case 'restore-failed': {
+        logDiagnostic(ev.usedOpfs ? 'vm:opfs-restore' : 'vm:snapshot-restore', ev.message);
+        void this.handleRestoreFallback(ev.usedOpfs);
+        break;
+      }
+      case 'error': {
+        this.teardownWorker();
+        if (this.state.pid !== null) {
+          this.procs.terminate(this.state.pid, true);
+        }
+        this.setState({
+          status: 'error',
+          error: ev.message,
+          progressText: '',
+          pid: null,
+        });
+        break;
+      }
+      case 'ready': {
+        this.setState({ status: 'running', progressText: '' });
+        void this.syncVfsToGuest(true).then(() => {
+          if (gen !== this.workerGen) return;
+          this.enableLiveSync();
+        });
+        if (ev.usedSnapshot) {
+          this.autoLoginSent = true;
+          this.homeLinkSent = true;
+          const hasRelay = Boolean(this.state.relayUrl);
+          if (hasRelay) this.setState({ networkState: 'connecting' });
+          window.setTimeout(() => {
+            if (gen !== this.workerGen || !this.worker || this.state.status !== 'running') return;
+            this.beginSilentSetup();
+            this.sendRawSerial(`${buildWakeupCommand(hasRelay)}\n`);
+            this.setState({ shellReady: true });
+            if (this.pendingCommands.length > 0) {
+              const queued = [...this.pendingCommands];
+              this.pendingCommands = [];
+              window.setTimeout(() => {
+                if (gen !== this.workerGen || !this.worker || this.state.status !== 'running') return;
+                for (const c of queued) this.sendRawSerial(`${c}\n`);
+              }, 450);
+            }
+            this.onNotify(
+              'Alpine Linux 3.25 ready',
+              ev.usedOpfs
+                ? 'Restored your saved VM state from OPFS (Web Worker).'
+                : this.activeSnapshotFromCache
+                  ? 'Restored instantly in Web Worker.'
+                  : 'Restored from pre-booted snapshot (Web Worker).',
+              'success',
+            );
+          }, 220);
+        }
+        break;
+      }
+    }
+  }
+
+  private async handleRestoreFallback(usedOpfs: boolean): Promise<void> {
+    if (usedOpfs) {
+      await clearOpfsVmState();
+      this.setState({ opfsSavedAt: null, opfsBytes: 0 });
+    } else {
+      await clearCachedSnapshot(this.activeSnapshotMeta);
+    }
+    this.teardownWorker();
+    if (this.state.pid !== null) {
+      this.procs.terminate(this.state.pid, true);
+    }
+    this.setState({
+      status: 'idle',
+      pid: null,
+      bootMode: null,
+      snapshotCached: false,
+    });
+    this.onNotify(
+      usedOpfs ? 'Saved OPFS state invalid' : 'Snapshot restore failed',
+      usedOpfs
+        ? 'Cleared saved OPFS state and falling back to clean Alpine snapshot.'
+        : 'Cleared cached snapshot and falling back to normal Alpine boot.',
+      'warning',
+    );
+    void this.start(usedOpfs ? { skipOpfs: true } : { skipSnapshot: true });
   }
 
   async refreshOpfsInfo(): Promise<void> {
@@ -772,13 +868,16 @@ export class LinuxVmManager {
   }
 
   async saveStateToOpfs(): Promise<boolean> {
-    const emu = this.emulator;
-    if (!emu || this.state.status !== 'running' || this.state.savingState) {
+    if (!this.worker || this.state.status !== 'running' || this.state.savingState) {
       return false;
     }
     this.setState({ savingState: true, progressText: 'Snapshotting Alpine VM state…' });
     try {
-      const rawState = await emu.save_state();
+      const rawState = await this.rpc<ArrayBuffer>(
+        (id) => ({ type: 'save-state', id }),
+        undefined,
+        60_000,
+      );
       const meta = await saveOpfsVmState(rawState, (text) => {
         this.setState({ progressText: text });
       });
@@ -829,7 +928,6 @@ export class LinuxVmManager {
       fetch(url, { method: 'HEAD' })
         .then((r) => {
           if (!r.ok) return false;
-          // Vite preview/SPA fallback returns index.html with HTTP 200 when public/vm/ is absent (e.g. CI).
           const contentType = (r.headers.get('content-type') ?? '').toLowerCase();
           return !contentType.includes('text/html');
         })
@@ -890,7 +988,6 @@ export class LinuxVmManager {
     });
     this.bootHadNet = Boolean(relayUrl);
 
-    // 1) Try user-saved OPFS VM state first (preserves installed apk packages across refreshes)
     let snapshotMeta: VmSnapshotMeta | null = null;
     let snapshotData: { buffer: ArrayBuffer; fromCache: boolean } | null = null;
     let usedOpfs = false;
@@ -912,7 +1009,6 @@ export class LinuxVmManager {
       }
     }
 
-    // 2) Fall back to cached/available base snapshot so snapshot boots skip redundant HEAD probes
     if (!snapshotData && !opts?.skipSnapshot) {
       try {
         snapshotMeta = await fetchSnapshotMeta();
@@ -932,7 +1028,8 @@ export class LinuxVmManager {
       if (!ready.alpine) {
         this.setState({
           status: 'error',
-          error: 'Assets for Alpine Linux 3.25 are missing in public/vm/. Run `npm run vm:setup` to download them.',
+          error:
+            'Assets for Alpine Linux 3.25 are missing in public/vm/. Run `npm run vm:setup` to download them.',
           progressText: '',
         });
         return;
@@ -940,6 +1037,8 @@ export class LinuxVmManager {
     }
 
     const usedSnapshot = Boolean(snapshotData);
+    this.activeSnapshotMeta = snapshotMeta;
+    this.activeSnapshotFromCache = Boolean(snapshotData?.fromCache);
     this.setState({
       bootMode: usedOpfs ? 'opfs' : usedSnapshot ? 'snapshot' : 'cold',
       snapshotCached: Boolean(snapshotData?.fromCache),
@@ -948,38 +1047,35 @@ export class LinuxVmManager {
     try {
       this.setState({
         progressText: usedSnapshot
-          ? `Restoring Alpine Linux 3.25 snapshot (${memMb} MB RAM)…`
-          : `Starting Alpine Linux 3.25 (${memMb} MB RAM)…`,
+          ? `Restoring Alpine Linux 3.25 snapshot in Worker (${memMb} MB RAM)…`
+          : `Starting Alpine Linux 3.25 in Worker (${memMb} MB RAM)…`,
       });
 
       const proc = this.procs.spawnDaemon({
         appId: 'linux',
         name: 'v86-alpine',
-        command: `v86 --alpine=3.25 --mem=${memMb}M${usedSnapshot ? ' --snapshot' : ''}${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`,
+        command: `v86-worker --alpine=3.25 --mem=${memMb}M${usedSnapshot ? ' --snapshot' : ''}${relayUrl ? ` --net=${relayUrl}` : ' --offline'}`,
         user: 'root',
         allocatedRamMb: memMb,
       });
       this.setState({ pid: proc.pid });
 
-      const { V86: V86Ctor } = await import('v86');
-
+      const origin = typeof window !== 'undefined' ? window.location.origin : '';
       const options: V86Options = {
-        wasm_path: VM_PATHS.wasm,
+        wasm_path: `${origin}${VM_PATHS.wasm}`,
         memory_size: memMb * 1024 * 1024,
         vga_memory_size: 4 * 1024 * 1024,
-        bios: { url: VM_PATHS.bios },
-        vga_bios: { url: VM_PATHS.vgaBios },
+        bios: { url: `${origin}${VM_PATHS.bios}` },
+        vga_bios: { url: `${origin}${VM_PATHS.vgaBios}` },
         cdrom: {
-          url: VM_PATHS.alpineIso,
+          url: `${origin}${VM_PATHS.alpineIso}`,
           async: true,
           size: ALPINE_ISO_SIZE,
         },
         cmdline:
           'console=ttyS0,115200 modules=loop,squashfs,sd-mod,usb-storage,sr_mod,ata_piix,virtio_net,9pnet_virtio,9p tsc=reliable mitigations=off quiet',
         filesystem: {},
-        net_device: relayUrl
-          ? { type: 'virtio', relay_url: relayUrl }
-          : { type: 'virtio' },
+        net_device: relayUrl ? { type: 'virtio', relay_url: relayUrl } : { type: 'virtio' },
         disable_keyboard: true,
         disable_mouse: true,
         disable_speaker: true,
@@ -987,134 +1083,48 @@ export class LinuxVmManager {
       };
 
       if (!snapshotData) {
-        options.bzimage = { url: VM_PATHS.alpineKernel };
-        options.initrd = { url: VM_PATHS.alpineInitrd };
+        options.bzimage = { url: `${origin}${VM_PATHS.alpineKernel}` };
+        options.initrd = { url: `${origin}${VM_PATHS.alpineInitrd}` };
       } else {
         options.preserve_mac_from_state_image = false;
       }
 
-      const emulator = new V86Ctor(options);
-      this.emulator = emulator;
-
-      emulator.add_listener('download-progress', (evt) => {
-        if (evt.lengthComputable && evt.total > 0) {
-          const pct = Math.round((evt.loaded / evt.total) * 100);
-          this.setState({ progressText: `Loading ${evt.file_name} (${pct}%)…` });
-        } else {
-          this.setState({ progressText: `Loading ${evt.file_name}…` });
-        }
+      const gen = ++this.workerGen;
+      const worker = new Worker(new URL('../workers/linuxVm.worker.ts', import.meta.url), {
+        type: 'module',
       });
-
-      emulator.add_listener('download-error', (evt) => {
+      this.worker = worker;
+      worker.onmessage = (ev: MessageEvent<WorkerEvent>) => {
+        this.handleWorkerEvent(gen, ev.data);
+      };
+      worker.onerror = (err) => {
+        if (gen !== this.workerGen) return;
+        logDiagnostic('vm:worker-error', err.message || 'Worker runtime error');
+        this.teardownWorker();
+        if (this.state.pid !== null) this.procs.terminate(this.state.pid, true);
         this.setState({
           status: 'error',
-          error: `Failed to fetch VM asset: ${evt.file_name}`,
+          error: err.message || 'Linux VM Web Worker crashed.',
           progressText: '',
+          pid: null,
         });
-      });
+      };
 
-      emulator.add_listener('serial0-output-byte', (byte) => {
-        this.appendByte(byte);
-      });
-
-      emulator.add_listener('9p-attach', () => {
-        this.setState({ mountReady: true });
-      });
-
-      emulator.add_listener('9p-write-end', () => {
-        if (this.ignoreGuestWrites) return;
-        this.schedulePullFromGuest();
-      });
-
-      emulator.add_listener('emulator-loaded', async () => {
-        if (this.emulator !== emulator) return;
-
-        if (snapshotData) {
-          try {
-            await emulator.restore_state(snapshotData.buffer);
-            await emulator.run();
-          } catch (err) {
-            logDiagnostic(usedOpfs ? 'vm:opfs-restore' : 'vm:snapshot-restore', err);
-            if (usedOpfs) {
-              await clearOpfsVmState();
-              this.setState({ opfsSavedAt: null, opfsBytes: 0 });
-            } else {
-              await clearCachedSnapshot(snapshotMeta);
-            }
-            try {
-              await emulator.destroy();
-            } catch {
-              // Ignore teardown errors during fallback
-            }
-            if (this.state.pid !== null) {
-              this.procs.terminate(this.state.pid, true);
-            }
-            this.emulator = null;
-            this.setState({
-              status: 'idle',
-              pid: null,
-              bootMode: null,
-              snapshotCached: false,
-            });
-            this.onNotify(
-              usedOpfs ? 'Saved OPFS state invalid' : 'Snapshot restore failed',
-              usedOpfs
-                ? 'Cleared saved OPFS state and falling back to clean Alpine snapshot.'
-                : 'Cleared cached snapshot and falling back to normal Alpine boot.',
-              'warning',
-            );
-            void this.start(usedOpfs ? { skipOpfs: true } : { skipSnapshot: true });
-            return;
-          }
-        }
-
-        if (this.emulator !== emulator) return;
-        this.setState({
-          status: 'running',
-          progressText: '',
-        });
-        await this.syncVfsToGuest(true);
-        this.enableLiveSync();
-
-        if (usedSnapshot) {
-          // Restored VM wakes up already logged in at localhost:~# with modules & repos ready
-          this.autoLoginSent = true;
-          this.homeLinkSent = true;
-          const hasRelay = Boolean(this.state.relayUrl);
-          if (hasRelay) this.setState({ networkState: 'connecting' });
-          window.setTimeout(() => {
-            if (!this.emulator || this.emulator !== emulator || this.state.status !== 'running') return;
-            this.beginSilentSetup();
-            this.emulator.serial0_send(`${buildWakeupCommand(hasRelay)}\n`);
-            this.setState({ shellReady: true });
-            if (this.pendingCommands.length > 0) {
-              const queued = [...this.pendingCommands];
-              this.pendingCommands = [];
-              window.setTimeout(() => {
-                if (!this.emulator || this.emulator !== emulator || this.state.status !== 'running') return;
-                for (const c of queued) {
-                  this.emulator.serial0_send(`${c}\n`);
-                }
-              }, 450);
-            }
-            this.onNotify(
-              'Alpine Linux 3.25 ready',
-              usedOpfs
-                ? 'Restored your saved VM state from OPFS.'
-                : snapshotData?.fromCache
-                  ? 'Restored instantly from cached snapshot.'
-                  : 'Restored from pre-booted snapshot.',
-              'success',
-            );
-          }, 220);
-        }
-      });
+      const transfer: Transferable[] = snapshotData ? [snapshotData.buffer] : [];
+      this.postToWorker(
+        {
+          type: 'start',
+          options,
+          snapshotBuffer: snapshotData?.buffer ?? null,
+          usedSnapshot,
+          usedOpfs,
+        },
+        transfer,
+      );
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
-      if (this.state.pid !== null) {
-        this.procs.terminate(this.state.pid, true);
-      }
-      this.emulator = null;
+      this.teardownWorker();
+      if (this.state.pid !== null) this.procs.terminate(this.state.pid, true);
       this.setState({
         status: 'error',
         error: message,
@@ -1128,7 +1138,7 @@ export class LinuxVmManager {
     this.disableLiveSync();
 
     this.vfsUnsub = this.bus.on('vfs:change', ({ path, prevPath, op, source }) => {
-      if (source === 'guest' || !this.emulator) return;
+      if (source === 'guest' || !this.worker) return;
       this.vfsMutationSeq += 1;
       if (op === 'reset' || path === '/' || path === HOME_ROOT) {
         this.pendingDeletePaths.clear();
@@ -1145,11 +1155,8 @@ export class LinuxVmManager {
         void this.pushPathToGuest(prevPath, true);
       }
       if (path.startsWith(`${HOME_ROOT}/`) && !path.startsWith(`${HOME_ROOT}/.trash`)) {
-        if (op === 'delete') {
-          this.pendingDeletePaths.add(path);
-        } else {
-          this.pendingDeletePaths.delete(path);
-        }
+        if (op === 'delete') this.pendingDeletePaths.add(path);
+        else this.pendingDeletePaths.delete(path);
         void this.pushPathToGuest(path, op === 'delete');
       }
     });
@@ -1185,81 +1192,93 @@ export class LinuxVmManager {
     }, 180);
   }
 
-  private async pushPathToGuest(path: string, isDelete: boolean): Promise<void> {
-    const emu = this.emulator;
-    const fs9p = emu ? getFs9p(emu) : null;
-    if (!emu || !fs9p) return;
+  private async collectVfsEntries(
+    rootPath: string,
+  ): Promise<{ entries: GuestFsPushEntry[]; transfer: Transferable[] }> {
+    const nodes = this.vfs
+      .walk(rootPath)
+      .filter((n) => !n.path.startsWith(`${HOME_ROOT}/.trash`));
+    const entries: GuestFsPushEntry[] = [];
+    const transfer: Transferable[] = [];
+    for (const node of nodes) {
+      if (node.type === 'directory') {
+        entries.push({ path: node.path, isDir: true });
+      } else {
+        const rawBytes = node.hasBlob
+          ? await this.vfs
+              .readBlob(node.path)
+              .then((b) => (b ? b.arrayBuffer() : new ArrayBuffer(0)))
+              .then((ab) => new Uint8Array(ab))
+          : encodeVfsContentToBytes(node.content ?? '');
+        const copy = new Uint8Array(rawBytes.byteLength);
+        copy.set(rawBytes);
+        entries.push({ path: node.path, isDir: false, bytes: copy });
+        transfer.push(copy.buffer);
+      }
+    }
+    return { entries, transfer };
+  }
 
-    this.ignoreGuestWrites = true;
+  private async pushPathToGuest(path: string, isDelete: boolean): Promise<void> {
+    if (!this.worker) return;
     try {
       if (isDelete) {
-        try {
-          deleteGuestPath(fs9p, path);
-        } catch (err) {
-          logDiagnostic('vm:9p-delete', err);
-        } finally {
-          this.pendingDeletePaths.delete(path);
-        }
-        for (const f of [...this.knownGuestFiles.keys()]) {
-          if (f === path || f.startsWith(`${path}/`)) this.knownGuestFiles.delete(f);
-        }
-        for (const d of [...this.knownGuestDirs]) {
-          if (d === path || d.startsWith(`${path}/`)) this.knownGuestDirs.delete(d);
-        }
+        const res = await this.rpc<GuestFsWriteResult>((id) => ({
+          type: 'fs-push',
+          id,
+          homeRoot: HOME_ROOT,
+          path,
+          isDelete: true,
+          entries: [],
+        }));
+        if (res.firstError) logDiagnostic('vm:9p-delete', res.firstError);
+        this.pendingDeletePaths.delete(path);
+        this.knownGuestFiles = new Map(res.files);
+        this.knownGuestDirs = new Set(res.dirs);
         this.recordSyncEvent('push', 'delete', path);
         this.setState({ syncedFileCount: this.knownGuestFiles.size, lastSyncAt: Date.now() });
         return;
       }
 
-      const nodes = this.vfs.walk(path);
-      if (nodes.length === 0) {
+      const { entries, transfer } = await this.collectVfsEntries(path);
+      if (entries.length === 0) {
         await this.syncVfsToGuest(true);
         return;
       }
-
-      let firstSyncErr: string | null = null;
-      for (const node of nodes) {
-        if (node.type === 'directory') {
-          ensureGuestDir(emu, node.path);
-          this.knownGuestDirs.add(node.path);
-          this.recordSyncEvent('push', 'mkdir', node.path);
-        } else {
-          const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
-          ensureGuestDir(emu, parentDir);
-          const bytes = node.hasBlob
-            ? await this.vfs.readBlob(node.path).then((b) => (b ? b.arrayBuffer() : new ArrayBuffer(0))).then((ab) => new Uint8Array(ab))
-            : encodeVfsContentToBytes(node.content ?? '');
-          try {
-            await emu.create_file(node.path, bytes);
-          } catch (err) {
-            firstSyncErr = firstSyncErr ?? `Failed to sync ${node.path}: ${err instanceof Error ? err.message : String(err)}`;
-          }
-        }
-      }
-      const tree = collectGuestTree(fs9p, HOME_ROOT);
-      this.knownGuestFiles = tree.files;
-      this.knownGuestDirs = tree.dirs;
+      const res = await this.rpc<GuestFsWriteResult>(
+        (id) => ({
+          type: 'fs-push',
+          id,
+          homeRoot: HOME_ROOT,
+          path,
+          isDelete: false,
+          entries,
+        }),
+        transfer,
+      );
+      this.knownGuestFiles = new Map(res.files);
+      this.knownGuestDirs = new Set(res.dirs);
       this.setState({
         syncedFileCount: this.knownGuestFiles.size,
         lastSyncAt: Date.now(),
-        syncError: firstSyncErr,
+        syncError: res.firstError,
       });
-    } finally {
-      this.ignoreGuestWrites = false;
+    } catch {
+      // Worker may have stopped mid-flight
     }
   }
 
   async stop(): Promise<void> {
     this.disableLiveSync();
     this.resetSerialBuffers();
-    const emu = this.emulator;
-    this.emulator = null;
-    if (emu) {
+    this.workerGen += 1;
+    if (this.worker) {
       try {
-        await emu.destroy();
+        await this.rpc((id) => ({ type: 'stop', id }), undefined, 1500);
       } catch {
-        // Ignore teardown errors
+        // Proceed to terminate worker regardless
       }
+      this.teardownWorker();
     }
     if (this.state.pid !== null) {
       this.procs.terminate(this.state.pid, true);
@@ -1293,15 +1312,15 @@ export class LinuxVmManager {
   }
 
   sendInput(data: string): void {
-    if (!this.emulator || this.state.status !== 'running') return;
-    this.emulator.serial0_send(data);
+    if (!this.worker || this.state.status !== 'running') return;
+    this.sendRawSerial(data);
   }
 
   runCommand(command: string): void {
     const clean = command.trim();
     if (!clean) return;
-    if (this.state.shellReady && this.emulator) {
-      this.emulator.serial0_send(`${clean}\n`);
+    if (this.state.shellReady && this.worker) {
+      this.sendRawSerial(`${clean}\n`);
       return;
     }
     this.pendingCommands.push(clean);
@@ -1317,107 +1336,76 @@ export class LinuxVmManager {
   }
 
   bringUpNetwork(): void {
-    if (!this.emulator || this.state.status !== 'running') return;
+    if (!this.worker || this.state.status !== 'running') return;
     this.setState({
       networkState: 'connecting',
       eth0Ip: null,
       apkState: 'updating',
     });
-    this.emulator.serial0_send(`${buildBringUpNetworkCommand(ALPINE_VERSION)}\n`);
+    this.sendRawSerial(`${buildBringUpNetworkCommand(ALPINE_VERSION)}\n`);
   }
 
   mountBridge(): void {
-    if (!this.emulator || this.state.status !== 'running') return;
+    if (!this.worker || this.state.status !== 'running') return;
     const cmd = `modprobe 9pnet_virtio 9p 2>/dev/null || true; mkdir -p /mnt; grep -q " /mnt " /proc/mounts || mount -t 9p -o trans=virtio,version=9p2000.L host9p /mnt; cd /mnt${HOME_ROOT} && ls -la\n`;
-    this.emulator.serial0_send(cmd);
+    this.sendRawSerial(cmd);
+  }
+
+  /** Low-level 9P helpers used by the Alpine localhost→Browser bridge. */
+  async writeGuestFile(path: string, bytes: Uint8Array): Promise<void> {
+    if (!this.worker) throw new Error('Alpine Linux VM is not running.');
+    const copy = new Uint8Array(bytes.byteLength);
+    copy.set(bytes);
+    await this.rpc((id) => ({ type: 'guest-write-file', id, path, bytes: copy }), [copy.buffer]);
+  }
+
+  async readGuestFile(path: string): Promise<Uint8Array | null> {
+    if (!this.worker) return null;
+    return this.rpc<Uint8Array | null>((id) => ({ type: 'guest-read-file', id, path }));
+  }
+
+  async deleteGuestRawPath(path: string): Promise<void> {
+    if (!this.worker) return;
+    await this.rpc((id) => ({ type: 'guest-delete-path', id, path }));
   }
 
   async syncVfsToGuest(silent = false): Promise<number> {
-    const emu = this.emulator;
-    const fs9p = emu ? getFs9p(emu) : null;
-    if (!emu || !fs9p) return 0;
-
-    this.ignoreGuestWrites = true;
-    let count = 0;
-
+    if (!this.worker) return 0;
     try {
-      ensureGuestDir(emu, HOME_ROOT);
-      for (const sub of HOME_SUBDIRS) {
-        ensureGuestDir(emu, `${HOME_ROOT}/${sub}`);
-      }
-
-      const nodes = this.vfs
-        .walk(HOME_ROOT)
-        .filter((n) => !n.path.startsWith(`${HOME_ROOT}/.trash`));
-      const validFiles = new Set<string>();
-      const validDirs = new Set<string>();
-      const failures: string[] = [];
-
-      for (const node of nodes) {
-        if (node.type === 'directory') {
-          ensureGuestDir(emu, node.path);
-          validDirs.add(node.path);
-          continue;
-        }
-        const parentDir = node.path.slice(0, node.path.lastIndexOf('/')) || '/';
-        ensureGuestDir(emu, parentDir);
-        const bytes = node.hasBlob
-          ? await this.vfs.readBlob(node.path).then((b) => (b ? b.arrayBuffer() : new ArrayBuffer(0))).then((ab) => new Uint8Array(ab))
-          : encodeVfsContentToBytes(node.content ?? '');
-        try {
-          await emu.create_file(node.path, bytes);
-          validFiles.add(node.path);
-          count += 1;
-        } catch {
-          failures.push(node.name);
-        }
-      }
-
-      const currentTree = collectGuestTree(fs9p, HOME_ROOT);
-      for (const guestFile of currentTree.files.keys()) {
-        if (!validFiles.has(guestFile)) {
-          try {
-            deleteGuestPath(fs9p, guestFile);
-          } catch (err) {
-            logDiagnostic('vm:9p-delete', err);
-          }
-        }
-      }
-      for (const guestDir of [...currentTree.dirs].sort((a, b) => b.length - a.length)) {
-        if (guestDir === HOME_ROOT) continue;
-        if (!validDirs.has(guestDir)) {
-          try {
-            deleteGuestPath(fs9p, guestDir);
-          } catch (err) {
-            logDiagnostic('vm:9p-delete', err);
-          }
-        }
-      }
-
-      const finalTree = collectGuestTree(fs9p, HOME_ROOT);
-      this.knownGuestFiles = finalTree.files;
-      this.knownGuestDirs = finalTree.dirs;
-      this.recordSyncEvent('push', 'write', `${HOME_ROOT} (${count} files)`);
+      const { entries, transfer } = await this.collectVfsEntries(HOME_ROOT);
+      const res = await this.rpc<GuestFsSyncResult>(
+        (id) => ({
+          type: 'fs-sync-full',
+          id,
+          homeRoot: HOME_ROOT,
+          subdirs: [...HOME_SUBDIRS],
+          entries,
+        }),
+        transfer,
+        30_000,
+      );
+      this.knownGuestFiles = new Map(res.files);
+      this.knownGuestDirs = new Set(res.dirs);
+      this.recordSyncEvent('push', 'write', `${HOME_ROOT} (${res.count} files)`);
       this.setState({
-        syncedFileCount: count,
+        syncedFileCount: res.count,
         lastSyncAt: Date.now(),
         syncError:
-          failures.length > 0
-            ? `${failures.length} file${failures.length === 1 ? '' : 's'} failed to sync (${failures.slice(0, 2).join(', ')})`
+          res.failures.length > 0
+            ? `${res.failures.length} file${res.failures.length === 1 ? '' : 's'} failed to sync (${res.failures.slice(0, 2).join(', ')})`
             : null,
       });
-
       if (!silent) {
         this.onNotify(
           'Synced /home/user to Linux',
-          `Pushed ${count} files (including Pictures & Downloads) to /mnt/home/user.`,
+          `Pushed ${res.count} files (including Pictures & Downloads) to /mnt/home/user.`,
           'success',
         );
       }
-    } finally {
-      this.ignoreGuestWrites = false;
+      return res.count;
+    } catch {
+      return 0;
     }
-    return count;
   }
 
   async pullGuestToVfs(): Promise<number> {
@@ -1425,9 +1413,7 @@ export class LinuxVmManager {
   }
 
   private async reconcileGuestToVfs(silent: boolean): Promise<number> {
-    const emu = this.emulator;
-    const fs9p = emu ? getFs9p(emu) : null;
-    if (!emu || !fs9p || this.ignoreGuestWrites || this.reconciling) return 0;
+    if (!this.worker || this.reconciling) return 0;
 
     this.reconciling = true;
     const startSeq = this.vfsMutationSeq;
@@ -1441,10 +1427,19 @@ export class LinuxVmManager {
     };
 
     try {
-      const nextTree = collectGuestTree(fs9p, HOME_ROOT);
-      if (!nextTree.dirs.has(HOME_ROOT)) return 0;
+      const res = await this.rpc<GuestFsPullResult>((id) => ({
+        type: 'fs-pull',
+        id,
+        homeRoot: HOME_ROOT,
+        knownFiles: [...this.knownGuestFiles.entries()],
+        pendingDeletes: [...this.pendingDeletePaths],
+      }));
+      if (!res.hasHome) return 0;
 
-      for (const dir of [...nextTree.dirs].sort((a, b) => a.length - b.length)) {
+      const nextDirs = new Set(res.dirs);
+      const nextFiles = new Map(res.files);
+
+      for (const dir of [...nextDirs].sort((a, b) => a.length - b.length)) {
         if (dir === HOME_ROOT || isPendingDelete(dir)) continue;
         if (!this.vfs.exists(dir)) {
           await this.vfs.mkdir(dir, true, '/', { source: 'guest' });
@@ -1452,31 +1447,26 @@ export class LinuxVmManager {
         }
       }
 
-      const pullFailures: string[] = [];
-      for (const [path, sig] of nextTree.files.entries()) {
-        if (isPendingDelete(path)) continue;
-        const prevSig = this.knownGuestFiles.get(path);
-        if (prevSig === sig) continue;
+      for (const changedFile of res.changedFiles) {
+        if (isPendingDelete(changedFile.path)) continue;
         try {
-          const bytes = await emu.read_file(path);
-          if (isPendingDelete(path)) continue;
-          const decoded = decodeGuestBytesToVfs(path, bytes);
-          const existing = this.vfs.stat(path);
+          const decoded = decodeGuestBytesToVfs(changedFile.path, changedFile.bytes);
+          const existing = this.vfs.stat(changedFile.path);
           if (!existing || existing.content !== decoded.content) {
-            await this.vfs.writeFile(path, decoded.content, {
+            await this.vfs.writeFile(changedFile.path, decoded.content, {
               mimeType: decoded.mimeType,
               source: 'guest',
             });
-            this.recordSyncEvent('pull', 'write', path);
+            this.recordSyncEvent('pull', 'write', changedFile.path);
             changed += 1;
           }
         } catch {
-          pullFailures.push(path.split('/').pop() || path);
+          // Ignore individual write errors
         }
       }
 
       for (const oldFile of this.knownGuestFiles.keys()) {
-        if (!nextTree.files.has(oldFile) && this.vfs.exists(oldFile)) {
+        if (!nextFiles.has(oldFile) && this.vfs.exists(oldFile)) {
           try {
             await this.vfs.delete(oldFile, false, '/', { source: 'guest' });
             this.recordSyncEvent('pull', 'delete', oldFile);
@@ -1489,7 +1479,7 @@ export class LinuxVmManager {
 
       for (const oldDir of [...this.knownGuestDirs].sort((a, b) => b.length - a.length)) {
         if (oldDir === HOME_ROOT) continue;
-        if (!nextTree.dirs.has(oldDir) && this.vfs.exists(oldDir)) {
+        if (!nextDirs.has(oldDir) && this.vfs.exists(oldDir)) {
           try {
             await this.vfs.delete(oldDir, true, '/', { source: 'guest' });
             this.recordSyncEvent('pull', 'delete', oldDir);
@@ -1501,17 +1491,17 @@ export class LinuxVmManager {
       }
 
       if (this.vfsMutationSeq === startSeq) {
-        this.knownGuestFiles = nextTree.files;
-        this.knownGuestDirs = nextTree.dirs;
+        this.knownGuestFiles = nextFiles;
+        this.knownGuestDirs = nextDirs;
       }
 
-      if (changed > 0 || !silent || pullFailures.length > 0) {
+      if (changed > 0 || !silent || res.pullFailures.length > 0) {
         this.setState({
-          syncedFileCount: nextTree.files.size,
+          syncedFileCount: nextFiles.size,
           lastSyncAt: Date.now(),
           syncError:
-            pullFailures.length > 0
-              ? `Pull failed for ${pullFailures.slice(0, 2).join(', ')}`
+            res.pullFailures.length > 0
+              ? `Pull failed for ${res.pullFailures.slice(0, 2).join(', ')}`
               : null,
         });
       }
@@ -1525,6 +1515,8 @@ export class LinuxVmManager {
           changed > 0 ? 'success' : 'info',
         );
       }
+    } catch {
+      // Worker may have stopped mid-poll
     } finally {
       this.reconciling = false;
     }
